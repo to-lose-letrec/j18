@@ -10,4 +10,12 @@
            #:signal-syntax-error #:signal-semantic-error
            #:expect #:accept #:require-ahead #:forbid-ahead #:token-case
            ;; expressions
-           #:parse-expression #:evaluate-expression))
+           #:parse-expression #:evaluate-expression
+           ;; symbols
+           #:symbol-entry #:sym-name #:sym-value #:sym-token #:register-name
+           #:make-symbol-table #:lookup #:define-symbol #:resolve-symbol #:undefined-symbols
+           ;; assembling
+           #:assembly #:assembly-origin #:assembly-words #:assembly-symbols #:assembly-statements
+           #:assembly-errors #:assembly-error-strings #:assembly-strict
+           #:stmt #:stmt-line #:stmt-source #:stmt-address #:stmt-size #:stmt-words #:stmt-kind
+           #:assemble-string #:assemble-file))

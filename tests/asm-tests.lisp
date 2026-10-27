@@ -74,3 +74,77 @@ of name to value; \".\" may be bound too."
       (is (equal "an operand" (error-expected e))))
     (is (typep (failure "(1+2") 'syntax-error))
     (is (typep (failure "\"AB\"") 'semantic-error))))
+
+;;; Assembling.
+
+(defun words-of (source &key strict)
+  "SOURCE assembled; the words as a list, or the error strings when it failed."
+  (let ((assembly (assemble-string source :strict strict)))
+    (if (assembly-errors assembly)
+        (assembly-error-strings assembly)
+        (coerce (assembly-words assembly) 'list))))
+
+(defun one-word (source)
+  "A single instruction's first word, as six octal digits in a string."
+  (let ((words (words-of source)))
+    (if (and (listp words) (integerp (first words)))
+        (format nil "~6,'0O" (first words))
+        words)))
+
+(defparameter +hello-source+
+  "UXCSR=10060
+UXBUF=10061
+        MOVEI   R1, STR*2       ; byte index of the string
+LOOP:   LDB     R0, (R1)+
+        JUMPE   R0, @#DONE
+POLL:   SKIPL   @#UXCSR         ; transmitter ready?
+        JRST    POLL
+        MOVEM   R0, @#UXBUF
+        JRST    LOOP
+DONE:   HALT    0
+STR:    .ASCIZ  \"Hello, world!\\n\"
+")
+
+(test the-hello-source-assembles-to-the-hand-packed-words
+  (is (equal +hello+ (words-of +hello-source+))))
+
+(test every-addressing-mode-spells-its-two-digits
+  (loop for (source digits) in '(("MOVE R1, R2"       "101020")
+                                 ("MOVE R1, (R2)"     "101120")
+                                 ("MOVE R1, (R2)+"    "101220")
+                                 ("MOVE R1, @(R2)+"   "101320")
+                                 ("MOVE R1, -(R2)"    "101420")
+                                 ("MOVE R1, @-(R2)"   "101520")
+                                 ("MOVE R1, 4(R2)"    "101620")
+                                 ("MOVE R1, @4(R2)"   "101720")
+                                 ("MOVE R1, #4"       "101270")
+                                 ("MOVE R1, @#4"      "101370")
+                                 ("MOVE R1, 4"        "101670")
+                                 ("MOVE R1, @4"       "101770"))
+        do (is (equal digits (one-word source)) "~A" source))
+  ;; The two ambiguities: a parenthesized expression, and a negative index.
+  (is (equal '(#o101670 #o1) (words-of "MOVE R1, (1+2)")))
+  (is (equal '(#o101620 #o777773) (words-of "MOVE R1, -5(R2)"))))
+
+(test i-forms-take-a-bare-expression-and-the-rejected-spellings-are-refused
+  (is (equal '(#o101270 7) (words-of "MOVEI R1, 7")))
+  (is (equal '(#o101370 #o1000) (words-of "MOVEI R1, @1000")))
+  (let ((errors (words-of "MOVEI R1, 4(R2)")))
+    (is (search "write MOVE" (first errors))))
+  (is (search "not a mnemonic" (first (words-of "EXCHI R1, 5"))))
+  (is (search "not a mnemonic" (first (words-of "MOVEAI R1, 5")))))
+
+(test brace-lists-assemble-to-masks
+  (is (equal '(#o176031) (words-of "PUSH R6, {R0, R3, R4}")))
+  (is (equal '(#o176031) (words-of "PUSH R6, {R4, R0, R3}")))
+  (is (equal '(#o166777) (words-of "POP R6, {R0..R6, PC, ST}")))
+  (is (equal '(#o176001) (words-of "PUSH R6, R0")))
+  (is (equal '(#o177600) (words-of "PUSH ISP, {ST, PC}")))
+  (is (search "cannot be in" (first (words-of "PUSH R6, {ISP}")))))
+
+(test jrst-and-bare-x-measure-from-the-next-word
+  (is (equal '(#o037775) (words-of "JRST .-2")))
+  (is (equal '(#o101670 #o777776) (words-of "MOVE R1, .")))          ; two words: . is the instruction, next is .+2
+  (is (equal '(#o030000 #o037776) (words-of (format nil "A: JRST B~%B: JRST A"))))
+  (let ((errors (words-of "JRST .+10001")))
+    (is (search "JRST reaches" (first errors)))))

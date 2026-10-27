@@ -20,7 +20,9 @@
   :components ((:file "asm/package")
                (:file "asm/lexer")
                (:file "asm/parser")
-               (:file "asm/expression")))
+               (:file "asm/expression")
+               (:file "asm/symbols")
+               (:file "asm/assemble")))
 
 (asdf:defsystem #:j18/emu
   :description "Reference emulator."

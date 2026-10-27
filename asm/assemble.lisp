@@ -1,0 +1,479 @@
+;;;; asm/assemble.lisp -- statements, operands and the two passes.
+;;;; Source of truth: doc/instruction-set.md "Conventions" (assembler
+;;;; syntax, symbols, dialect, register masks) and every class entry;
+;;;; isa/table.lisp supplies each mnemonic's shape.
+;;;;
+;;;; Pass one parses every line into a statement, sizes it, assigns its
+;;;; address and defines its label; a statement's size depends only on
+;;;; its syntax. Pass two evaluates the expressions, every symbol now
+;;;; known, and emits the words. Errors are collected per line.
+
+(in-package #:j18/asm)
+
+;;; The result.
+
+(defstruct assembly
+  (origin 0) (words #()) (symbols (make-symbol-table)) (statements '()) (errors '()) strict)
+
+(defun assembly-error-strings (assembly)
+  (mapcar #'princ-to-string (assembly-errors assembly)))
+
+;;; Statements.
+
+(defstruct stmt
+  line source address (size 0) (words '())
+  kind                          ; :instruction :assign :origin :data :strict :empty
+  data)                         ; kind-specific: see below
+
+(defstruct insn
+  entry opcode aux immediate    ; from the mnemonic
+  reg                           ; the reg field, 0-7
+  operand                       ; an operand struct, or nil
+  mask                          ; mask form: the nine bits
+  imm                           ; imm12 form: an expression (HALT, TRAP) ...
+  target                        ; ... or a target expression (JRST)
+  level)                        ; SPL: an expression for aux
+
+(defstruct operand
+  mode idx                      ; the two digits
+  expr                          ; the extension word's expression, or the index displacement
+  relative)                     ; mode 67 and 77: expr is an address, emitted as a displacement
+
+(defun operand-extension-p (operand)
+  (and operand
+       (or (>= (operand-mode operand) 6)
+           (and (= (operand-idx operand) 7) (member (operand-mode operand) '(2 3))))))
+
+;;; Registers in operand position.
+
+(defun register-token-p (token)
+  (and token (eq (token-type token) :identifier) (integerp (register-name (token-value token)))))
+
+(defun parse-register (parser)
+  "A register name, 0-7, consumed."
+  (let ((token (expect parser :identifier "a register")))
+    (let ((n (register-name (token-value token))))
+      (unless (integerp n)
+        (signal-syntax-error token (format nil "~A is not a register" (token-value token)) "a register"))
+      n)))
+
+;;; Operands: the PDP-11 notation under the PDP-10 names. Each spelling
+;;; is one branch, and the two ambiguities are settled by lookahead: a (
+;;; followed by a register and ) is a register mode, otherwise it opens a
+;;; parenthesized expression; a - followed by ( is autodecrement,
+;;; otherwise unary minus.
+
+(defun register-in-parens-p (parser &optional (distance 0))
+  (and (eq (peek-type parser distance) :lparen)
+       (register-token-p (peek-token parser (1+ distance)))
+       (eq (peek-type parser (+ distance 2)) :rparen)))
+
+(defun parse-parenthesized-register (parser)
+  (expect parser :lparen)
+  (prog1 (parse-register parser)
+    (expect parser :rparen)))
+
+(defun parse-operand (parser)
+  (token-case (token parser)
+    (:immediate                                              ; #X
+     (consume-token parser)
+     (make-operand :mode 2 :idx 7 :expr (parse-expression parser)))
+    (:deferred
+     (consume-token parser)
+     (cond ((accept parser :immediate)                        ; @#X
+            (make-operand :mode 3 :idx 7 :expr (parse-expression parser)))
+           ((register-in-parens-p parser)                     ; @(Rn)+
+            (let ((n (parse-parenthesized-register parser)))
+              (expect parser :plus "+ after @(Rn)")
+              (make-operand :mode 3 :idx n)))
+           ((and (eq (peek-type parser) :minus) (register-in-parens-p parser 1))   ; @-(Rn)
+            (consume-token parser)
+            (make-operand :mode 5 :idx (parse-parenthesized-register parser)))
+           (t (let ((expr (parse-expression parser)))
+                (if (register-in-parens-p parser)             ; @X(Rn)
+                    (make-operand :mode 7 :idx (parse-parenthesized-register parser) :expr expr)
+                    (make-operand :mode 7 :idx 7 :expr expr :relative t))))))   ; @X
+    (:lparen
+     (if (register-in-parens-p parser)
+         (let ((n (parse-parenthesized-register parser)))
+           (if (accept parser :plus)
+               (make-operand :mode 2 :idx n)                  ; (Rn)+
+               (make-operand :mode 1 :idx n)))                ; (Rn)
+         (parse-expression-operand parser)))
+    (:minus
+     (if (register-in-parens-p parser 1)
+         (progn (consume-token parser)
+                (make-operand :mode 4 :idx (parse-parenthesized-register parser)))   ; -(Rn)
+         (parse-expression-operand parser)))
+    (:identifier
+     (if (and (register-token-p token) (not (eq (peek-type parser 1) :lparen)))
+         (progn (consume-token parser)
+                (make-operand :mode 0 :idx (register-name (token-value token))))     ; Rn
+         (parse-expression-operand parser)))
+    (t (parse-expression-operand parser))))
+
+(defun parse-expression-operand (parser)
+  "X(Rn) or a bare X, PC-relative."
+  (let ((expr (parse-expression parser)))
+    (if (register-in-parens-p parser)
+        (make-operand :mode 6 :idx (parse-parenthesized-register parser) :expr expr)
+        (make-operand :mode 6 :idx 7 :expr expr :relative t))))
+
+(defun parse-immediate-operand (parser entry aux)
+  "An I-form takes a bare expression, optionally with @, and nothing else;
+the error names the non-I form."
+  (let* ((deferred (accept parser :deferred))
+         (expr (parse-expression parser)))
+    (forbid-ahead parser '(:lparen)
+                  (format nil "an I-form takes a bare expression; write ~A for a register mode"
+                          (compose-mnemonic entry aux nil)))
+    (make-operand :mode (if deferred 3 2) :idx 7 :expr expr)))
+
+;;; Register masks: {R0, R3}, {R0..R6, PC, ST}, or a single register.
+
+(defun mask-bit (name token)
+  (let ((r (register-name name)))
+    (cond ((eq r :pc) #o200)
+          ((eq r :st) #o400)
+          ((and (integerp r) (< r 7)) (ash 1 r))
+          (t (signal-semantic-error token "~A cannot be in a register list" name)))))
+
+(defun parse-mask (parser)
+  (if (accept parser :lbrace)
+      (let ((mask 0))
+        (loop
+          (let* ((token (expect parser :identifier "a register, PC or ST"))
+                 (name (token-value token))
+                 (dots (search ".." name)))
+            (if dots
+                (let ((from (register-name (subseq name 0 dots)))
+                      (to (register-name (subseq name (+ dots 2)))))
+                  (unless (and (integerp from) (integerp to) (<= from to 6))
+                    (signal-semantic-error token "~A is not a range of registers" name))
+                  (loop for r from from to to do (setf mask (logior mask (ash 1 r)))))
+                (setf mask (logior mask (mask-bit name token)))))
+          (unless (accept parser :comma)
+            (expect parser :rbrace)
+            (return mask))))
+      (let ((token (expect parser :identifier "a register list")))
+        (mask-bit (token-value token) token))))
+
+;;; Per-aux exceptions to the argument shape: these variants ignore reg
+;;; and are written with the operand alone.
+
+(defparameter +reg-omitted+ '((#o07 . 4) (#o11 . 1) (#o11 . 2))
+  "JUMPA, SETZM, SETOM: reg assembled 0, not written.")
+
+(defun parse-instruction (parser token)
+  "The statement after a mnemonic TOKEN, by the table entry's shape."
+  (multiple-value-bind (opcode aux immediate) (parse-mnemonic (token-value token))
+    (let* ((entry (instruction opcode))
+           (insn (make-insn :entry entry :opcode opcode :aux aux :immediate immediate :reg 0)))
+      (ecase (instruction-format entry)
+        (:operand
+         (let ((reg-rule (instruction-reg entry)))
+           (cond ((member (cons opcode aux) +reg-omitted+ :test #'equal))
+                 ((eq reg-rule :ignored))
+                 ((eq reg-rule :mask)                          ; JFCL mask, target
+                  (setf (insn-reg insn) (parse-small-number parser 7 "a flag mask"))
+                  (expect parser :comma))
+                 ((eq reg-rule :optional)                      ; SKIP, AOS, SOS, MOVNS: reg or none
+                  (if (and (register-token-p (peek-token parser)) (eq (peek-type parser 1) :comma))
+                      (progn (setf (insn-reg insn) (parse-register parser)) (expect parser :comma))
+                      (setf (insn-reg insn) 7)))
+                 (t
+                  (let ((n (parse-register parser)))
+                    (when (and (= n 7) (not (eq reg-rule :stack)))
+                      (signal-semantic-error (last-token parser) "~A takes R0-R6" (token-value token)))
+                    (when (and (= n 6) (eq reg-rule :pair))
+                      (signal-semantic-error (last-token parser) "~A takes a pair; there is no R7 to pair R6 with" (token-value token)))
+                    (setf (insn-reg insn) n))
+                  (expect parser :comma)))
+           (setf (insn-operand insn)
+                 (if immediate
+                     (parse-immediate-operand parser entry aux)
+                     (parse-operand parser)))
+           (when (and (instruction-target entry) (member (operand-mode (insn-operand insn)) '(0)))
+             (signal-semantic-error token "~A takes an address; a register is not one" (token-value token)))
+           (when (and (instruction-target entry)
+                      (= (operand-mode (insn-operand insn)) 2) (= (operand-idx (insn-operand insn)) 7))
+             (signal-semantic-error token "~A takes an address; an immediate is not one" (token-value token)))
+           (when (and (eq (instruction-width entry) :pair)
+                      (= (operand-mode (insn-operand insn)) 2) (= (operand-idx (insn-operand insn)) 7))
+             (signal-semantic-error token "~A takes a pair; a pair has no immediate" (token-value token)))))
+        (:mask
+         (setf (insn-reg insn) (parse-register parser))
+         (expect parser :comma)
+         (setf (insn-mask insn) (parse-mask parser)))
+        (:imm12
+         (if (= opcode #o03)
+             (setf (insn-target insn) (parse-expression parser))   ; JRST: an address
+             (setf (insn-imm insn) (parse-expression parser))))    ; HALT n, TRAP n
+        (:none
+         (when (eq (instruction-aux entry) :level)                 ; SPL n
+           (setf (insn-level insn) (parse-expression parser)))))
+      insn)))
+
+(defun parse-small-number (parser limit what)
+  (let* ((token (position-token parser))
+         (value (evaluate-expression (parse-expression parser)
+                                     (lambda (name tok) (declare (ignore name))
+                                       (signal-semantic-error tok "~A must be a number" what)))))
+    (unless (<= 0 value limit)
+      (signal-semantic-error token "~A is 0 to ~O" what limit))
+    value))
+
+;;; Pseudo-ops.
+
+(defparameter +pseudo-ops+ '(".WORD" ".BYTE" ".BLKW" ".ASCII" ".ASCIZ" ".SIXBIT" ".STRICT"))
+
+(defun parse-expression-list (parser)
+  (loop collect (parse-expression parser)
+        while (accept parser :comma)))
+
+(defun parse-pseudo-op (parser token)
+  "A data statement: kind :data with (op . items), sized here."
+  (let ((op (fold (token-value token))))
+    (cond
+      ((member op '(".WORD" ".BYTE") :test #'string=)
+       (let ((items (parse-expression-list parser)))
+         (values (list op items)
+                 (if (string= op ".WORD") (length items) (ceiling (length items) 2)))))
+      ((string= op ".BLKW")
+       (values (list op (parse-expression parser)) :evaluate))
+      ((member op '(".ASCII" ".ASCIZ" ".SIXBIT") :test #'string=)
+       (let ((text (token-value (expect parser :string "a string"))))
+         (values (list op text)
+                 (cond ((string= op ".ASCII") (ceiling (length text) 2))
+                       ((string= op ".ASCIZ") (ceiling (1+ (length text)) 2))
+                       (t (ceiling (length text) 3))))))
+      ((string= op ".STRICT") (values (list op) 0)))))
+
+;;; Pass one: a line to a statement.
+
+(defun pseudo-op-p (token)
+  (and (eq (token-type token) :identifier)
+       (member (fold (token-value token)) +pseudo-ops+ :test #'string=)))
+
+(defun mnemonic-p (token)
+  (and (eq (token-type token) :identifier)
+       (parse-mnemonic (token-value token))))
+
+(defun parse-statement (parser stmt)
+  "Fill STMT's kind and data from the tokens of one line, up to but not
+consuming the newline."
+  (when (and (eq (peek-type parser) :identifier) (eq (peek-type parser 1) :colon))
+    (setf (getf (stmt-data stmt) :label) (consume-token parser))
+    (consume-token parser))
+  (let ((token (peek-token parser)))
+    (cond
+      ((or (null token) (eq (token-type token) :newline))
+       (setf (stmt-kind stmt) :empty))
+      ((and (eq (token-type token) :identifier) (eq (peek-type parser 1) :assign))
+       (consume-token parser) (consume-token parser)
+       (setf (stmt-kind stmt) (if (string= (token-value token) ".") :origin :assign)
+             (getf (stmt-data stmt) :name) token
+             (getf (stmt-data stmt) :expr) (parse-expression parser)))
+      ((pseudo-op-p token)
+       (consume-token parser)
+       (multiple-value-bind (data size) (parse-pseudo-op parser token)
+         (setf (stmt-kind stmt) (if (string= (first data) ".STRICT") :strict :data)
+               (getf (stmt-data stmt) :op) data
+               (stmt-size stmt) size)))
+      ((mnemonic-p token)
+       (consume-token parser)
+       (let ((insn (parse-instruction parser token)))
+         (setf (stmt-kind stmt) :instruction
+               (getf (stmt-data stmt) :insn) insn
+               (stmt-size stmt) (case (instruction-format (insn-entry insn))
+                                  (:operand (if (operand-extension-p (insn-operand insn)) 2 1))
+                                  (t 1)))))
+      ((eq (token-type token) :identifier)
+       (signal-syntax-error token (format nil "~A is not a mnemonic or directive" (token-value token))))
+      (t (signal-syntax-error token (format nil "unexpected ~A" (describe-type (token-type token)))
+                              "a label, a mnemonic or a directive"))))
+  (require-ahead parser '(:newline nil) "end of line")
+  stmt)
+
+;;; The passes.
+
+(defun source-lines (source)
+  (with-input-from-string (in source)
+    (loop for line = (read-line in nil) while line collect line)))
+
+(defun environment (assembly address)
+  "The expression environment at ADDRESS: symbols and the location counter."
+  (lambda (name token)
+    (if (string= name ".")
+        address
+        (symbol-value* (assembly-symbols assembly) name token))))
+
+(defun note-error (assembly condition)
+  (push condition (assembly-errors assembly)))
+
+(defmacro with-line-errors ((assembly stmt) &body body)
+  "Run BODY; an assembly error is recorded against STMT's line and BODY abandoned."
+  `(handler-case (progn ,@body)
+     (assembly-error (e)
+       (unless (plusp (error-line e))
+         (setf (slot-value e 'line) (stmt-line ,stmt)))
+       (note-error ,assembly e))))
+
+(defun pass-one (assembly tokens lines)
+  "Statements with sizes, addresses and labels; assignments whose
+expressions are already defined take their values now, so that .= and
+.BLKW may use them."
+  (let ((parser (make-parser tokens))
+        (address 0)
+        (statements '()))
+    (loop for line-number from 1
+          for source in lines
+          do (let ((stmt (make-stmt :line line-number :source source :address address)))
+               (with-line-errors (assembly stmt)
+                 (parse-statement parser stmt)
+                 (let ((label (getf (stmt-data stmt) :label)))
+                   (when label
+                     (when (assembly-strict assembly) (check-strict (token-value label) label))
+                     (define-symbol (assembly-symbols assembly) (token-value label) address label)))
+                 (case (stmt-kind stmt)
+                   (:strict (setf (assembly-strict assembly) t))
+                   (:origin (setf address (evaluate-expression (getf (stmt-data stmt) :expr)
+                                                               (environment assembly address))
+                                  (stmt-address stmt) address))
+                   (:assign (handler-case
+                                (define-assignment assembly stmt address)
+                              (semantic-error () nil)))                ; forward reference: pass two
+                   (:data (when (eq (stmt-size stmt) :evaluate)
+                            (setf (stmt-size stmt)
+                                  (evaluate-expression (second (getf (stmt-data stmt) :op))
+                                                       (environment assembly address)))))))
+               (when (eq (stmt-size stmt) :evaluate) (setf (stmt-size stmt) 0))
+               (incf address (stmt-size stmt))
+               (push stmt statements)
+               ;; Resync: skip to the end of the line whatever happened.
+               (loop until (member (peek-type parser) '(:newline nil)) do (consume-token parser))
+               (accept parser :newline)))
+    (nreverse statements)))
+
+(defun define-assignment (assembly stmt address)
+  (let ((name (getf (stmt-data stmt) :name)))
+    (when (assembly-strict assembly) (check-strict (token-value name) name))
+    (define-symbol (assembly-symbols assembly) (token-value name)
+                   (evaluate-expression (getf (stmt-data stmt) :expr) (environment assembly address))
+                   name :assigned t)))
+
+(defun pass-two (assembly)
+  (dolist (stmt (assembly-statements assembly))
+    (with-line-errors (assembly stmt)
+      (case (stmt-kind stmt)
+        (:assign (define-assignment assembly stmt (stmt-address stmt)))
+        (:instruction (setf (stmt-words stmt) (emit-instruction assembly stmt)))
+        (:data (setf (stmt-words stmt) (emit-data assembly stmt))))))
+  (dolist (entry (undefined-symbols (assembly-symbols assembly)))
+    (note-error assembly (make-condition 'semantic-error
+                                         :line (token-line (sym-first-reference entry))
+                                         :column (token-column (sym-first-reference entry))
+                                         :message (format nil "~A is undefined" (sym-name entry))))))
+
+(defun word-value (value)
+  (& value +word-mask+))
+
+(defun emit-instruction (assembly stmt)
+  (let* ((insn (getf (stmt-data stmt) :insn))
+         (env (environment assembly (stmt-address stmt)))
+         (next (+ (stmt-address stmt) (stmt-size stmt)))
+         (word (logior (ash (insn-opcode insn) 12) (ash (insn-reg insn) 9))))
+    (ecase (instruction-format (insn-entry insn))
+      (:operand
+       (let ((operand (insn-operand insn)))
+         (setf word (logior word (ash (operand-mode operand) 6) (ash (operand-idx operand) 3) (insn-aux insn)))
+         (if (operand-extension-p operand)
+             (let ((value (evaluate-expression (operand-expr operand) env)))
+               (list word (word-value (if (operand-relative operand) (- value next) value))))
+             (list word))))
+      (:mask (list (logior word (insn-mask insn))))
+      (:imm12
+       (if (insn-target insn)
+           (let ((displacement (- (evaluate-expression (insn-target insn) env) next)))
+             (unless (<= -4096 displacement 4095)
+               (signal-semantic-error nil "JRST reaches 4096 back and 4095 forward; this is ~D" displacement))
+             (list (logior word (logand displacement #o7777))))
+           (let ((n (evaluate-expression (insn-imm insn) env)))
+             (unless (<= 0 n #o7777)
+               (signal-semantic-error nil "~A takes 0 to 7777" (instruction-name (insn-entry insn))))
+             (list (logior word n)))))
+      (:none
+       (list (logior word (if (insn-level insn)
+                              (let ((n (evaluate-expression (insn-level insn) env)))
+                                (unless (<= 0 n 7) (signal-semantic-error nil "SPL takes a level 0 to 7"))
+                                n)
+                              0)))))))
+
+(defun pack-bytes (bytes)
+  "9-bit BYTES two to a word, high byte first, a short last word padded."
+  (loop for (high low) on bytes by #'cddr
+        collect (logior (ash high 9) (or low 0))))
+
+(defun sixbit-words (text)
+  "Three SIXBIT characters per word at 12, 6 and 0, space-padded."
+  (let ((codes (map 'list (lambda (c) (- (char-code (char-upcase c)) #o40)) text)))
+    (loop while codes
+          collect (let ((a (or (pop codes) 0)) (b (or (pop codes) 0)) (c (or (pop codes) 0)))
+                    (logior (ash a 12) (ash b 6) c)))))
+
+(defun emit-data (assembly stmt)
+  (destructuring-bind (op &rest args) (getf (stmt-data stmt) :op)
+    (let ((env (environment assembly (stmt-address stmt))))
+      (cond
+        ((string= op ".WORD")
+         (mapcar (lambda (e) (word-value (evaluate-expression e env))) (first args)))
+        ((string= op ".BYTE")
+         (pack-bytes (mapcar (lambda (e) (ldb (byte 9 0) (evaluate-expression e env))) (first args))))
+        ((string= op ".BLKW")
+         (make-list (stmt-size stmt) :initial-element 0))
+        ((string= op ".ASCII")
+         (pack-bytes (map 'list #'char-code (first args))))
+        ((string= op ".ASCIZ")
+         (pack-bytes (append (map 'list #'char-code (first args)) '(0))))
+        ((string= op ".SIXBIT")
+         (sixbit-words (first args)))))))
+
+(defun collect-words (assembly)
+  "The image: from the lowest address to the highest, zero where nothing was placed."
+  (let ((placed (loop for stmt in (assembly-statements assembly)
+                      when (stmt-words stmt)
+                        collect (cons (stmt-address stmt) (stmt-words stmt)))))
+    (if (null placed)
+        (setf (assembly-origin assembly) 0 (assembly-words assembly) #())
+        (let* ((low (reduce #'min placed :key #'car))
+               (high (reduce #'max placed :key (lambda (p) (+ (car p) (length (cdr p))))))
+               (words (make-array (- high low) :initial-element 0)))
+          (loop for (address . ws) in placed
+                do (replace words ws :start1 (- address low)))
+          (setf (assembly-origin assembly) low (assembly-words assembly) words)))))
+
+(defun assemble-string (source &key strict file)
+  "Assemble SOURCE; the result's errors list is empty on success."
+  (let* ((assembly (make-assembly :strict strict))
+         (lines (source-lines source))
+         (tokens (handler-case (tokenize (if (and (plusp (length source))
+                                                   (char/= (char source (1- (length source))) #\Newline))
+                                              (concatenate 'string source (string #\Newline))
+                                              source)
+                                          :file file)
+                   (error (e)
+                     (note-error assembly (make-condition 'syntax-error :line 0 :column 0
+                                                                        :message (princ-to-string e)))
+                     nil))))
+    (when tokens
+      (setf (assembly-statements assembly) (pass-one assembly tokens lines))
+      (pass-two assembly)
+      (collect-words assembly))
+    (setf (assembly-errors assembly) (nreverse (assembly-errors assembly)))
+    assembly))
+
+(defun assemble-file (path &key strict)
+  (assemble-string (with-open-file (in path)
+                     (let ((text (make-string (file-length in))))
+                       (subseq text 0 (read-sequence text in))))
+                   :strict strict :file (namestring path)))
