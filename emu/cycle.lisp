@@ -32,18 +32,30 @@ forbids, or a reserved aux; :privileged for any use of ISP in user mode."
   (unless entry (trap cpu :illegal))
   (let ((reg (ldb +reg-field+ word))
         (aux (ldb +aux-field+ word)))
+    ;; The reg field, in the two formats that have one. The entry's REG
+    ;; kind says what code 7 (and for pairs, 6) means there.
     (when (member (instruction-format entry) '(:operand :mask))
       (ecase (instruction-reg entry)
-        (:register (when (= reg 7) (trap cpu :illegal)))
-        (:pair     (when (>= reg 6) (trap cpu :illegal)))
-        (:stack    (when (and (= reg 7) (user-mode-p cpu)) (trap cpu :privileged)))
-        ((:optional :mask :ignored))))
+        (:register (when (= reg 7) (trap cpu :illegal)))      ; R0-R6 only
+        (:pair     (when (>= reg 6) (trap cpu :illegal)))     ; Rn:Rn+1; no R7 to pair R6 with
+        (:stack    (when (and (= reg 7) (user-mode-p cpu))   ; 7 is ISP, the kernel's
+                     (trap cpu :privileged)))
+        (:optional)                                           ; 7 is "no register": SKIP, AOS, SOS
+        (:mask)                                               ; JFCL: a flag mask, 7 is all three
+        (:ignored)))                                          ; XCT: assembled 0, never read
+    ;; The aux field, in the operand format only (the mask and 12-bit forms
+    ;; use those bits for data). The entry's AUX kind says which codes are
+    ;; assigned; a reserved code traps rather than being ignored, so a
+    ;; future variant can never have been silently misused.
     (when (eq (instruction-format entry) :operand)
       (ecase (instruction-aux entry)
-        (:function      (unless (aref (instruction-names entry) aux) (trap cpu :illegal)))
-        ((:none :flags) (unless (zerop aux) (trap cpu :illegal)))
-        (:context       (when (logbitp 2 aux) (trap cpu :illegal)))
-        ((:condition :level))))))
+        (:function  (unless (aref (instruction-names entry) aux)    ; a nil name is a reserved code
+                      (trap cpu :illegal)))
+        (:none      (unless (zerop aux) (trap cpu :illegal)))       ; no aux meaning: DEP, DMOVEM, DMUL
+        (:flags     (unless (zerop aux) (trap cpu :illegal)))       ; JFCL's aux is free and reserved
+        (:context   (when (logbitp 2 aux) (trap cpu :illegal)))     ; XCT: bits 0-1 PXCT, bit 2 reserved
+        (:condition)                                                ; all eight codes are conditions
+        (:level)))))                                                ; SPL: all eight are levels
 
 (defun execute (cpu word)
   "Decode and run WORD, PC already past it. Returns the executor's outcome."
@@ -116,8 +128,9 @@ stack trap at once, on top of the frame that crossed."
             halt-code +stack-halt+)
       (return-from enter nil))
     (let ((old-st st))
-      (setf st (dpb 0 +st-u+ (dpb 0 +st-t+ st)))
-      (when level (setf st (dpb level +st-pri+ st)))
+      (setf (ldb +st-u+ st) 0
+            (ldb +st-t+ st) 0)
+      (when level (setf (ldb +st-pri+ st) level))
       (push-isp cpu old-st)
       (push-isp cpu pc)
       (setf pc slot))
@@ -136,6 +149,10 @@ stack trap at once, on top of the frame that crossed."
 (defun pending-level (cpu)
   "The highest level requested, enabled and above PRI, or nil."
   (with-cpu (cpu)
+    ;; Highest level first, and only levels strictly above PRI: a request
+    ;; at or below PRI is held off. So the loop runs 7, 6, ... down to
+    ;; PRI + 1, and at PRI 7 it runs no iterations at all, which is why
+    ;; nothing interrupts a freshly reset machine.
     (loop with ready = (& irq pi-enable)
           for level from 7 above (ldb +st-pri+ st)
           when (logbitp level ready) return level)))
