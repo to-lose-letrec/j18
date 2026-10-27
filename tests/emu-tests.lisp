@@ -354,3 +354,153 @@ PC-relative operand measures from its own next word."
     (load-words cpu #o1000 (maskw #o16 7 #o200))    ; POPJ ISP
     (cycle cpu)
     (is (= #o62 (pc cpu)))))
+
+;;; Move class, opcodes 10-15. A trap shows as PC at the illegal slot, 60.
+
+(defun trapped-p (cpu) (= #o60 (pc cpu)))
+
+(test store-to-an-immediate-traps-across-the-class
+  (dolist (word (list (w #o11 1 2 7 0)                  ; MOVEM R1, #5
+                      (w #o13 1 2 7 0)                  ; STB R1, #5
+                      (w #o10 1 2 7 4)))                ; EXCH R1, #5
+    (let ((cpu (fresh-cpu)))
+      (setf (reg cpu 1) #o123)
+      (load-words cpu #o1000 word 5)
+      (cycle cpu)
+      (is (trapped-p cpu) "~O" word)
+      (is (= 5 (aref (memory cpu) #o1001)))
+      (is (= #o123 (reg cpu 1))))))                     ; EXCH stored before it loaded
+
+(test the-result-write-wins-over-the-side-effect
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 1) #o2000 (aref (memory cpu) #o2000) #o4321)
+    (load-words cpu #o1000 (w #o10 1 2 1 0))            ; MOVE R1, (R1)+
+    (cycle cpu)
+    (is (= #o4321 (reg cpu 1)))))
+
+(test move-variants-write-no-flag
+  (let ((cpu (fresh-cpu)))
+    (load-words cpu #o1000
+                (w #o10 1 2 7 1) #o400000               ; MOVN R1, #400000
+                (w #o10 2 2 7 2) #o777777               ; MOVM R2, #-1
+                (w #o10 3 2 7 3) #o123456)              ; SWAB R3, #123456
+    (dotimes (i 3) (cycle cpu))
+    (is (= #o400000 (reg cpu 1)))
+    (is (= 1 (reg cpu 2)))
+    (is (= #o456123 (reg cpu 3)))
+    (is (= (dpb 7 +st-pri+ 0) (st cpu)))))
+
+(test exch-swaps-with-memory-and-between-registers
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 1) #o111 (reg cpu 2) 5 (reg cpu 3) 6
+          (aref (memory cpu) #o2000) #o222)
+    (load-words cpu #o1000
+                (w #o10 1 3 7 4) #o2000                 ; EXCH R1, @#2000
+                (w #o10 2 0 3 4))                       ; EXCH R2, R3
+    (dotimes (i 2) (cycle cpu))
+    (is (= #o222 (reg cpu 1)))
+    (is (= #o111 (aref (memory cpu) #o2000)))
+    (is (= 6 (reg cpu 2)))
+    (is (= 5 (reg cpu 3)))))
+
+(test movea-is-the-address-and-has-none-for-a-register-or-an-immediate
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 2) #o2000)
+    (load-words cpu #o1000 (w #o10 1 6 2 5) 4)          ; MOVEA R1, 4(R2)
+    (cycle cpu)
+    (is (= #o2004 (reg cpu 1))))
+  (dolist (word (list (w #o10 1 0 2 5)                  ; MOVEA R1, R2
+                      (w #o10 1 2 7 5)))                ; MOVEA R1, #5
+    (let ((cpu (fresh-cpu)))
+      (load-words cpu #o1000 word 5)
+      (cycle cpu)
+      (is (trapped-p cpu) "~O" word))))
+
+(test movem-variants-follow-their-reg-rules
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 1) #o77 (reg cpu 5) #o55)
+    (load-words cpu #o2000 #o4444 1 2 3)
+    (load-words cpu #o1000
+                (w #o11 1 0 2 0)                        ; MOVEM R1, R2: a reversed copy
+                (w #o11 5 3 7 1) #o2000                 ; SETZM @#2000, reg 5 written and ignored
+                (w #o11 7 3 7 3) #o2001                 ; MOVNS @#2001, no register
+                (w #o11 3 3 7 3) #o2002                 ; MOVNS R3, @#2002
+                (w #o11 7 3 7 0) #o2003)                ; MOVEM R7, @#2003: illegal
+    (dotimes (i 5) (cycle cpu))
+    (is (= #o77 (reg cpu 2)))
+    (is (= 0 (aref (memory cpu) #o2000)))
+    (is (= #o55 (reg cpu 5)))
+    (is (= #o777777 (aref (memory cpu) #o2001)))
+    (is (= #o777776 (aref (memory cpu) #o2002)))
+    (is (= #o777776 (reg cpu 3)))
+    (is (trapped-p cpu))
+    (is (= 3 (aref (memory cpu) #o2003)))))
+
+(test ldb-extends-by-aux-and-skips-on-the-byte-as-loaded
+  ;; Word 2000 holds bytes 377 and 400: byte indexes 4000 and 4001.
+  (let ((cpu (fresh-cpu)))
+    (setf (aref (memory cpu) #o2000) #o377400)
+    (load-words cpu #o1000
+                (w #o12 1 3 7 3) #o4000                 ; LDB8S R1, @#4000: 377 signs from bit 7
+                (w #o12 2 3 7 2) #o4001                 ; LDBS R2, @#4001: 400 signs from bit 8
+                (w #o12 3 3 7 5) #o4001                 ; LDB8N R3, @#4001: low 8 bits are 0, no skip
+                (w #o10 4 2 7 0) 1                      ; MOVE R4, #1
+                (w #o12 5 3 7 4) #o4001                 ; LDBN R5, @#4001: 400, skip
+                (w #o10 6 2 7 0) 1)                     ; MOVE R6, #1, skipped
+    (dotimes (i 5) (cycle cpu))
+    (is (= #o777777 (reg cpu 1)))
+    (is (= #o777400 (reg cpu 2)))
+    (is (= 0 (reg cpu 3)))
+    (is (= 1 (reg cpu 4)))
+    (is (= #o400 (reg cpu 5)))
+    (is (= 0 (reg cpu 6))))
+  (let ((cpu (fresh-cpu)))                              ; mode 0 is the low byte
+    (setf (reg cpu 1) #o123456)
+    (load-words cpu #o1000 (w #o12 0 0 1 0))            ; LDB R0, R1
+    (cycle cpu)
+    (is (= #o456 (reg cpu 0)))))
+
+(test stb8-clears-bit-8-and-mode-0-keeps-the-high-byte
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 1) #o777 (reg cpu 2) #o123456)
+    (load-words cpu #o1000
+                (w #o13 1 3 7 1) #o4001                 ; STB8 R1, @#4001
+                (w #o13 1 0 2 0))                       ; STB R1, R2
+    (dotimes (i 2) (cycle cpu))
+    (is (= #o377 (aref (memory cpu) #o2000)))
+    (is (= #o123777 (reg cpu 2)))))
+
+(test ext-and-dep-check-the-descriptor
+  ;; Descriptor 603 is p = 6, s = 3: bits 6-8 of 123456 hold 4.
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 0) #o123456)
+    (load-words cpu #o1000
+                (w #o14 0 2 7 0) #o603                  ; EXT R0, #603
+                (w #o14 2 2 7 1) #o603                  ; EXTS R2, #603: R2 = 0, field 0
+                (w #o14 4 2 7 2) #o603                  ; EXTN R4, #603: field nonzero, skip
+                (w #o10 6 2 7 0) 1)                     ; MOVE R6, #1, skipped
+    (setf (reg cpu 2) #o123456)
+    (dotimes (i 3) (cycle cpu))
+    (is (= 4 (reg cpu 1)))
+    (is (= #o777774 (reg cpu 3)))                       ; 4 in a 3-bit field is -4
+    (is (= 0 (reg cpu 6))))
+  (let ((cpu (fresh-cpu)))                              ; s = 0 yields 0; DEP leaves R+1 alone
+    (setf (reg cpu 0) #o123456 (reg cpu 1) #o777 (reg cpu 2) #o123456 (reg cpu 3) 7)
+    (load-words cpu #o1000
+                (w #o14 0 2 7 0) #o600                  ; EXT R0, #600
+                (w #o15 2 2 7 0) #o603)                 ; DEP R2, #603
+    (dotimes (i 2) (cycle cpu))
+    (is (= 0 (reg cpu 1)))
+    (is (= #o123756 (reg cpu 2)))
+    (is (= 7 (reg cpu 3))))
+  (dolist (d (list #o10603 #o2403))                     ; bits 17-12 set; p + s = 23
+    (let ((cpu (fresh-cpu)))                            ; via (R2)+: the step survives the trap
+      (setf (reg cpu 2) #o2000 (aref (memory cpu) #o2000) d)
+      (load-words cpu #o1000 (w #o14 0 2 2 0))          ; EXT R0, (R2)+
+      (cycle cpu)
+      (is (trapped-p cpu) "~O" d)
+      (is (= #o2001 (reg cpu 2)))))
+  (let ((cpu (fresh-cpu)))                              ; no R7 to pair R6 with
+    (load-words cpu #o1000 (w #o14 6 2 7 0) #o603)
+    (cycle cpu)
+    (is (trapped-p cpu))))

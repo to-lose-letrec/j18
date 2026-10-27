@@ -27,7 +27,7 @@ Generated from isa/table.lisp by `write-mnemonic-table`; do not edit. A cell rea
 | Op | Reg | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 10 | register | MOVE / MOVEI | MOVN / MOVNI | MOVM / MOVMI | SWAB / SWABI | EXCH | MOVEA |  |  |
-| 11 | register | MOVEM | SETZM | SETOM | MOVNS |  |  |  |  |
+| 11 | optional | MOVEM | SETZM | SETOM | MOVNS |  |  |  |  |
 | 12 | register | LDB / LDBI | LDB8 / LDB8I | LDBS / LDBSI | LDB8S / LDB8SI | LDBN / LDBNI | LDB8N / LDB8NI | LDBSN / LDBSNI | LDB8SN / LDB8SNI |
 | 13 | register | STB | STB8 |  |  |  |  |  |  |
 | 14 | pair | EXT / EXTI | EXTS / EXTSI | EXTN / EXTNI | EXTSN / EXTSNI |  |  |  |  |

@@ -55,7 +55,7 @@ SUFFIX: letters after the condition (U for CAMU)."
 ;;; 1x: move. Even toward registers, odd toward memory.
 (define-instruction #o10 "MOVE"  :aux :variant :immediate :append
   :names ("MOVE" "MOVN" "MOVM" "SWAB" "EXCH" "MOVEA" nil nil))
-(define-instruction #o11 "MOVEM" :aux :variant
+(define-instruction #o11 "MOVEM" :reg :optional :aux :variant   ; MOVNS admits reg 7
   :names ("MOVEM" "SETZM" "SETOM" "MOVNS" nil nil nil nil))
 (define-instruction #o12 "LDB"   :width :byte :aux :variant :immediate :append
   :names ("LDB" "LDB8" "LDBS" "LDB8S" "LDBN" "LDB8N" "LDBSN" "LDB8SN"))

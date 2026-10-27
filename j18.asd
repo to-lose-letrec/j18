@@ -28,6 +28,7 @@
                (:file "emu/operand")
                (:file "emu/cycle")
                (:file "emu/control")
+               (:file "emu/move")
                (:file "emu/skip")))
 
 (asdf:defsystem #:j18/tests
