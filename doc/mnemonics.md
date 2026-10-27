@@ -22,7 +22,7 @@ Generated from isa/table.lisp by `write-mnemonic-table`; do not edit. A cell rea
 | 71 | WAIT | none | ignored | reserved, zero |
 | 72 | SPL | none | ignored | the level |
 
-## Function groups, by aux
+## Variant groups, by aux
 
 | Op | Reg | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

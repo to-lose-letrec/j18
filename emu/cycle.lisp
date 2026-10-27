@@ -49,7 +49,7 @@ forbids, or a reserved aux; :privileged for any use of ISP in user mode."
     ;; future variant can never have been silently misused.
     (when (eq (instruction-format entry) :operand)
       (ecase (instruction-aux entry)
-        (:function  (unless (aref (instruction-names entry) aux)    ; a nil name is a reserved code
+        (:variant   (unless (aref (instruction-names entry) aux)    ; a nil name is a reserved code
                       (trap cpu :illegal)))
         (:none      (unless (zerop aux) (trap cpu :illegal)))       ; no aux meaning: DEP, DMOVEM, DMUL
         (:flags     (unless (zerop aux) (trap cpu :illegal)))       ; JFCL's aux is free and reserved

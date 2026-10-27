@@ -14,13 +14,14 @@ TARGET: the operand is an address (jump, call, BLT, XCT): mode 0 and
 immediate trap.
 REG: :register R0-R6; :stack 7 is ISP; :optional 7 is no register; :pair
 Rn with Rn+1, 6 traps; :mask the flag mask (JFCL); :ignored.
-AUX: how the three low bits are read. :function picks one of NAMES;
+AUX: how the three low bits are read. :variant selects a named variant
+of the instruction, one of NAMES;
 :condition is the skip/jump condition; :flags, :level and :context are
 JFCL, SPL and XCT; :none means reserved, must be zero.
-NAMES: for :function, a vector of eight mnemonics, nil where reserved.
+NAMES: for :variant, a vector of eight mnemonics, nil where reserved.
 IMMEDIATE: how the mode 27 form is spelled. nil: no I form (stores,
 targets, pairs). :append: NAME + I before the condition (ADDI, ADDIL,
-SKIPIE; MOVEI, ANDI for function groups). A string: the PDP-10 stem that
+SKIPIE; MOVEI, ANDI for variant groups). A string: the PDP-10 stem that
 replaces NAME (CAI for CAM, TRN for TDN).
 SUFFIX: letters after the condition (U for CAMU)."
   opcode name format width target reg aux names immediate suffix)
@@ -52,15 +53,15 @@ SUFFIX: letters after the condition (U for CAMU)."
 (define-instruction #o07 "JUMP"  :target t :aux :condition)
 
 ;;; 1x: move. Even toward registers, odd toward memory.
-(define-instruction #o10 "MOVE"  :aux :function :immediate :append
+(define-instruction #o10 "MOVE"  :aux :variant :immediate :append
   :names ("MOVE" "MOVN" "MOVM" "SWAB" "EXCH" "MOVEA" nil nil))
-(define-instruction #o11 "MOVEM" :aux :function
+(define-instruction #o11 "MOVEM" :aux :variant
   :names ("MOVEM" "SETZM" "SETOM" "MOVNS" nil nil nil nil))
-(define-instruction #o12 "LDB"   :width :byte :aux :function :immediate :append
+(define-instruction #o12 "LDB"   :width :byte :aux :variant :immediate :append
   :names ("LDB" "LDB8" "LDBS" "LDB8S" "LDBN" "LDB8N" "LDBSN" "LDB8SN"))
-(define-instruction #o13 "STB"   :width :byte :aux :function
+(define-instruction #o13 "STB"   :width :byte :aux :variant
   :names ("STB" "STB8" nil nil nil nil nil nil))
-(define-instruction #o14 "EXT"   :reg :pair :aux :function :immediate :append
+(define-instruction #o14 "EXT"   :reg :pair :aux :variant :immediate :append
   :names ("EXT" "EXTS" "EXTN" "EXTSN" nil nil nil nil))
 (define-instruction #o15 "DEP"   :reg :pair :immediate :append)
 (define-instruction #o16 "POP"   :format :mask :reg :stack)
@@ -71,13 +72,13 @@ SUFFIX: letters after the condition (U for CAMU)."
 (define-instruction #o21 "SUB" :aux :condition :immediate :append)
 (define-instruction #o22 "ADC" :aux :condition :immediate :append)
 (define-instruction #o23 "SBC" :aux :condition :immediate :append)
-(define-instruction #o24 "MUL" :reg :pair :aux :function :immediate :append
+(define-instruction #o24 "MUL" :reg :pair :aux :variant :immediate :append
   :names ("MUL" "IMUL" "MULU" nil nil nil nil nil))
-(define-instruction #o25 "DIV" :reg :pair :aux :function :immediate :append
+(define-instruction #o25 "DIV" :reg :pair :aux :variant :immediate :append
   :names ("DIV" "IDIV" "DIVU" "IDIVU" nil nil nil nil))
-(define-instruction #o26 "AND" :aux :function :immediate :append
+(define-instruction #o26 "AND" :aux :variant :immediate :append
   :names ("AND" "IOR" "XOR" "EQV" "ANDCM" "ORCM" "SETCM" nil))
-(define-instruction #o27 "LSH" :aux :function :immediate :append
+(define-instruction #o27 "LSH" :aux :variant :immediate :append
   :names ("LSH" "ASH" "ROT" "LSHC" "ASHC" "ROTC" nil nil))
 
 ;;; 3x: test, skip and jump.
@@ -92,22 +93,22 @@ SUFFIX: letters after the condition (U for CAMU)."
 
 ;;; 4x: pairs and blocks. No immediates: a two-word immediate would be a
 ;;; three-word instruction.
-(define-instruction #o40 "DMOVE"  :width :pair :reg :pair :aux :function
+(define-instruction #o40 "DMOVE"  :width :pair :reg :pair :aux :variant
   :names ("DMOVE" "DMOVN" nil nil nil nil nil nil))
 (define-instruction #o41 "DMOVEM" :width :pair :reg :pair)
-(define-instruction #o42 "BLT"    :target t :reg :pair :aux :function
+(define-instruction #o42 "BLT"    :target t :reg :pair :aux :variant
   :names ("BLT" "BLTB" nil nil nil nil nil nil))
 (define-instruction #o43 "DADD"   :width :pair :reg :pair :aux :condition)
 (define-instruction #o44 "DSUB"   :width :pair :reg :pair :aux :condition)
 (define-instruction #o45 "DMUL"   :width :pair :reg :pair)
-(define-instruction #o46 "DDIV"   :width :pair :reg :pair :aux :function
+(define-instruction #o46 "DDIV"   :width :pair :reg :pair :aux :variant
   :names ("DDIV" "DMOD" "DDIVU" "DMODU" nil nil nil nil))
 ;; 47 held for CMPB.
 
 ;;; 5x: memory twins of 2x.
 (define-instruction #o50 "ADDM" :aux :condition)
 (define-instruction #o51 "SUBM" :aux :condition)
-(define-instruction #o52 "ANDM" :aux :function
+(define-instruction #o52 "ANDM" :aux :variant
   :names ("ANDM" "IORM" "XORM" "EQVM" "ANDCAM" "ORCAM" "SETCAM" nil))
 
 ;;; 6x: test and modify.
@@ -145,7 +146,7 @@ the spelling is one of +rejected-spellings+."
   (let ((name (instruction-name entry))
         (rule (instruction-immediate entry)))
     (ecase (instruction-aux entry)
-      (:function
+      (:variant
        (let ((f (aref (instruction-names entry) aux)))
          (and f (if immediate (concatenate 'string f "I") f))))
       (:condition
@@ -181,7 +182,7 @@ the spelling is one of +rejected-spellings+."
 
 (defun parse-mnemonic (spelling)
   "Opcode, aux and immediate-p for a SPELLING, or nil. Aux is meaningful
-only where the name spells it, :function and :condition; SPL's level and
+only where the name spells it, :variant and :condition; SPL's level and
 PXCT's bits come from the operand the assembler reads after the name."
   (values-list (or (gethash (string-upcase spelling) *mnemonics*) '(nil nil nil))))
 
@@ -207,7 +208,7 @@ reserved aux or an unassigned opcode is nil."
 
 (defun write-mnemonic-table (&optional (stream *standard-output*))
   "Write every legal spelling as three Markdown tables: the opcodes with one
-spelling, the function groups by aux, and the condition families by
+spelling, the variant groups by aux, and the condition families by
 condition. Each cell is the plain form and, after a slash, the immediate
 form where one exists."
   (flet ((cell (entry aux)
@@ -230,8 +231,8 @@ form where one exists."
               (ecase (instruction-aux e)
                 (:none "reserved, zero") (:flags "reserved, zero; reg is the flag mask")
                 (:level "the level") (:context "context bits: 1 reads, 2 writes"))))
-    (format stream "~%## Function groups, by aux~%~%| Op | Reg | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |~%| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |~%")
-    (dolist (e (entries '(:function)))
+    (format stream "~%## Variant groups, by aux~%~%| Op | Reg | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |~%| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |~%")
+    (dolist (e (entries '(:variant)))
       (format stream "| ~2,'0O | ~(~A~) |~{ ~A |~}~%"
               (instruction-opcode e) (instruction-reg e)
               (loop for aux below 8 collect (cell e aux))))

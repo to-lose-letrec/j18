@@ -48,7 +48,7 @@
           do (dotimes (aux 8)
                (dolist (immediate '(nil t))
                  (let ((spelling (compose-mnemonic entry aux immediate))
-                       (spelled (member (instruction-aux entry) '(:function :condition))))
+                       (spelled (member (instruction-aux entry) '(:variant :condition))))
                    (when spelling
                      (multiple-value-bind (opcode aux* immediate*) (parse-mnemonic spelling)
                        (is (and (eq immediate immediate*)
