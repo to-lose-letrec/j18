@@ -314,3 +314,43 @@ PC-relative operand measures from its own next word."
     (is (= 5 (halt-code cpu)))
     (is (= 1 (ldb +st-c+ (st cpu))))
     (is (= 0 (ldb +st-v+ (st cpu))))))
+
+(test interrupt-stack-crossing-traps-once-and-a-further-entry-halts
+  (let ((cpu (fresh-cpu :st 0)))
+    (setf (isp cpu) #o601 (isplim cpu) #o600)
+    (load-words cpu #o1000 +nop+)
+    (load-words cpu (level-slot 3) +nop+)
+    (load-words cpu #o70 (w #o53))                  ; the panic handler itself traps
+    (setf (irq cpu) (ash 1 3))
+    (cycle cpu)                                     ; NOP; the entry crosses; stack trap on top
+    (is (= #o70 (pc cpu)))
+    (is (= 7 (ldb +st-pri+ (st cpu))))
+    (is (= #o575 (isp cpu)))
+    (is (= (level-slot 3) (aref (memory cpu) #o575)))   ; the handler never ran
+    (is (= #o1001 (aref (memory cpu) #o577)))           ; the interrupt's frame beneath
+    (cycle cpu)                                     ; an entry below the limit
+    (is (eq :halted (state cpu)))
+    (is (= +stack-halt+ (halt-code cpu)))
+    (is (= #o575 (isp cpu))))
+  (let ((cpu (fresh-cpu)))                          ; a software push crosses after its instruction
+    (setf (isp cpu) #o600 (isplim cpu) #o600)
+    (load-words cpu #o1000 (maskw #o17 7 #o001))    ; PUSH ISP, {R0}
+    (cycle cpu)
+    (is (= #o70 (pc cpu)))
+    (is (= #o575 (isp cpu)))))
+
+(test isplim-zero-checks-nothing
+  (let ((cpu (fresh-cpu :st 0)))
+    (setf (isp cpu) 1)
+    (load-words cpu #o1000 +nop+)
+    (setf (irq cpu) (ash 1 3))
+    (cycle cpu)
+    (is (= (level-slot 3) (pc cpu)))
+    (is (= #o777777 (isp cpu)))))
+
+(test any-use-of-isp-in-user-mode-is-privileged
+  (let ((cpu (fresh-cpu :st (dpb 1 +st-u+ 0))))
+    (setf (llim cpu) #o4000)
+    (load-words cpu #o1000 (maskw #o16 7 #o200))    ; POPJ ISP
+    (cycle cpu)
+    (is (= #o62 (pc cpu)))))

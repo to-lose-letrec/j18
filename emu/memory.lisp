@@ -4,13 +4,13 @@
 
 (in-package #:j18/emu)
 
-(deftype trap-kind () '(member :illegal :privileged :bounds :trace))
+(deftype trap-kind () '(member :illegal :privileged :bounds :trace :stack))
 
 (define-condition machine-trap (error)
   ((kind    :initarg :kind    :reader trap-kind)
    (address :initarg :address :reader trap-address :initform nil))
   (:documentation "Raised from inside an instruction. The cycle loop catches it
-and enters the vector: 60 illegal, 62 privileged, 64 bounds, 66 trace.")
+and enters the vector: 60 illegal, 62 privileged, 64 bounds, 66 trace, 70 stack.")
   (:report (lambda (c s)
              (format s "~(~A~) trap~@[ at ~O~]" (trap-kind c) (trap-address c)))))
 

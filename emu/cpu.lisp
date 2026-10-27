@@ -30,6 +30,11 @@ halted takes only level 7 and becomes running.")
         :documentation "Levels currently requesting, set by devices and the console key.")
    (pi-enable :accessor pi-enable :initform 0 :type level-mask
               :documentation "The PI CSR's enabled levels. A level interrupts when requested, enabled and above PRI.")
+   (isplim :accessor isplim :initform 0 :type word
+           :documentation "Interrupt stack limit, PI's word 2. A push through ISP crossing it downward
+raises the stack trap; any other entry beginning below it halts. 0 checks nothing.")
+   (stack-crossed :accessor stack-crossed :initform nil
+                  :documentation "ISP crossed ISPLIM since the last stack trap; consumed by the next entry.")
    ;; The APR device.
    (lbase :accessor lbase :initform 0 :type word)
    (llim  :accessor llim  :initform 0 :type word :documentation "Low-segment limit in words; 0 means no segment.")
@@ -50,12 +55,12 @@ halted takes only level 7 and becomes running.")
   "Bind every accessor as a place: (with-cpu (cpu) (setf pc 0))."
   `(with-accessors ((regs regs) (pc pc) (isp isp) (st st)
                     (state state) (halt-code halt-code)
-                    (irq irq) (pi-enable pi-enable)
+                    (irq irq) (pi-enable pi-enable) (isplim isplim) (stack-crossed stack-crossed)
                     (lbase lbase) (llim llim) (hbase hbase) (hlim hlim) (hprot hprot)
                     (fault-addr fault-addr) (fault-kind fault-kind)
                     (icount icount) (memory memory))
        ,cpu
-     (declare (ignorable regs pc isp st state halt-code irq pi-enable
+     (declare (ignorable regs pc isp st state halt-code irq pi-enable isplim stack-crossed
                          lbase llim hbase hlim hprot fault-addr fault-kind
                          icount memory))
      ,@body))
@@ -90,7 +95,7 @@ no fault, counter zero. Registers and RAM undefined, rendered as zero."
     (fill memory 0)
     (setf pc 0  isp 0  st (dpb 7 +st-pri+ 0)
           state :running  halt-code 0
-          irq 0  pi-enable 0
+          irq 0  pi-enable 0  isplim 0  stack-crossed nil
           lbase 0  llim 0  hbase 0  hlim 0  hprot nil
           fault-addr 0  fault-kind nil
           icount 0))

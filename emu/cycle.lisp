@@ -28,7 +28,7 @@
 
 (defun check-word (cpu word entry)
   "Trap :illegal for an unassigned opcode, a reg code the entry's reg kind
-forbids, or a reserved aux."
+forbids, or a reserved aux; :privileged for any use of ISP in user mode."
   (unless entry (trap cpu :illegal))
   (let ((reg (ldb +reg-field+ word))
         (aux (ldb +aux-field+ word)))
@@ -36,7 +36,8 @@ forbids, or a reserved aux."
       (ecase (instruction-reg entry)
         (:register (when (= reg 7) (trap cpu :illegal)))
         (:pair     (when (>= reg 6) (trap cpu :illegal)))
-        ((:stack :optional :mask :ignored))))
+        (:stack    (when (and (= reg 7) (user-mode-p cpu)) (trap cpu :privileged)))
+        ((:optional :mask :ignored))))
     (when (eq (instruction-format entry) :operand)
       (ecase (instruction-aux entry)
         (:function      (unless (aref (instruction-names entry) aux) (trap cpu :illegal)))
@@ -68,39 +69,67 @@ forbids, or a reserved aux."
 
 (defun (setf sreg) (value cpu n)
   (if (= n 7)
-      (setf (isp cpu) (& value +word-mask+))
+      (move-isp cpu value)
       (setf (reg cpu n) value)))
 
+(defun move-isp (cpu value)
+  "ISP <- VALUE, noting a downward crossing of ISPLIM for the stack trap.
+With ISPLIM 0 nothing is ever below it."
+  (with-cpu (cpu)
+    (let ((old isp))
+      (setf isp (& value +word-mask+))
+      (when (and (>= old isplim) (< isp isplim))
+        (setf stack-crossed t)))
+    isp))
+
 ;;; Entry. The slot map: TRAP 40, levels 1-7 at 42-56, illegal 60,
-;;; privileged 62, bounds 64, trace 66.
+;;; privileged 62, bounds 64, trace 66, interrupt stack 70.
 
 (defconstant +trap-slot+ #o40)
+(defconstant +stack-halt+ #o7777
+  "The halt code of an entry that began with ISP below ISPLIM.")
 
 (defun level-slot (level)
   (+ #o40 (* 2 level)))
 
 (defun trap-slot (kind)
   (ecase kind
-    (:illegal #o60) (:privileged #o62) (:bounds #o64) (:trace #o66)))
+    (:illegal #o60) (:privileged #o62) (:bounds #o64) (:trace #o66) (:stack #o70)))
 
 (defun push-isp (cpu value)
   "A push on the interrupt stack, in physical memory: ISP is the kernel's
 and the entry must not fault, whatever mode or PXCT context it came from."
   (with-cpu (cpu)
-    (setf isp (word+ isp -1))
+    (move-isp cpu (word+ isp -1))
     (setf (aref memory isp) (& value +word-mask+))))
 
-(defun enter (cpu slot &optional level)
+(defun enter (cpu slot &key level stack)
   "The hardware's PUSH ISP, {ST, PC}, then clear U and T, set PRI to LEVEL
 for an interrupt, and fetch the slot. The ST pushed is the old one; the push
-happens in the new mode. Cannot fault, so a trap never raises a second one."
+happens in the new mode. Never faults: an entry that begins with ISP below
+ISPLIM halts instead, unless it is the stack trap's own (STACK), which by
+construction begins there. An entry whose pushes cross ISPLIM takes the
+stack trap at once, on top of the frame that crossed."
   (with-cpu (cpu)
+    (when (and (< isp isplim) (not stack))
+      (setf state :halted
+            halt-code +stack-halt+)
+      (return-from enter nil))
     (let ((old-st st))
       (setf st (dpb 0 +st-u+ (dpb 0 +st-t+ st)))
       (when level (setf st (dpb level +st-pri+ st)))
       (push-isp cpu old-st)
       (push-isp cpu pc)
-      (setf pc slot))))
+      (setf pc slot))
+    (take-stack-trap cpu)
+    slot))
+
+(defun take-stack-trap (cpu)
+  "The stack trap, if ISP crossed ISPLIM since the last one: slot 70, PRI 7."
+  (with-cpu (cpu)
+    (when stack-crossed
+      (setf stack-crossed nil)
+      (enter cpu (trap-slot :stack) :level 7 :stack t))))
 
 ;;; Interrupts, taken between instructions.
 
@@ -126,7 +155,7 @@ the level taken."
     (let ((level (pending-level cpu)))
       (when (and level (takes-level-p state level))
         (setf state :running)
-        (enter cpu (level-slot level) level)
+        (enter cpu (level-slot level) :level level)
         level))))
 
 ;;; The loop.
@@ -134,8 +163,9 @@ the level taken."
 (defun cycle (cpu)
   "One instruction: fetch, execute, apply the outcome; on a trap, save the
 PC past the whole instruction, start plus INSTRUCTION-LENGTH, wherever
-evaluation stopped, and enter its slot. Then the trace trap if T was set
-when the instruction began, then an interrupt if one is due."
+evaluation stopped, and enter its slot. Then the stack trap if a push
+through ISP crossed ISPLIM, the trace trap if T was set when the
+instruction began, and an interrupt if one is due."
   (with-cpu (cpu)
     (let ((start pc)
           (traced (= 1 (ldb +st-t+ st)))
@@ -152,6 +182,7 @@ when the instruction began, then an interrupt if one is due."
           (setf pc (if word (word+ start (instruction-length word)) start))
           (enter cpu (trap-slot (trap-kind condition)))))
       (incf icount)
+      (take-stack-trap cpu)                        ; a software push through ISP crossed
       (when traced (enter cpu (trap-slot :trace)))
       (take-interrupt cpu)
       cpu)))

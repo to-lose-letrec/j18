@@ -2,7 +2,7 @@
   (:use #:cl #:j18/isa)
   (:export #:j18-cpu #:with-cpu #:cpu-reset
            #:regs #:pc #:isp #:st #:memory
-           #:state #:halt-code #:irq #:pi-enable
+           #:state #:halt-code #:irq #:pi-enable #:isplim #:stack-crossed
            #:lbase #:llim #:hbase #:hlim #:hprot #:fault-addr #:fault-kind
            #:icount
            #:*xct-depth* #:*pxct-reads* #:*pxct-writes* #:*executed-address*
@@ -15,6 +15,6 @@
            #:evaluate-operand
            ;; cycle
            #:*executors* #:define-executor #:check-word #:execute
-           #:enter #:trap-slot #:level-slot #:+trap-slot+
+           #:enter #:trap-slot #:level-slot #:+trap-slot+ #:+stack-halt+ #:move-isp
            #:pending-level #:take-interrupt #:cycle #:run
            #:sreg #:user-mode-p #:require-exec))
