@@ -1,0 +1,93 @@
+;;;; emu/cpu.lisp -- the machine state: everything the processor remembers
+;;;; between instructions, and nothing else.
+;;;; Source of truth: doc/instruction-set.md "Conventions"; doc/design.md
+;;;; "Status word", "Interrupts and traps", "Protection and privilege".
+
+(in-package #:j18/emu)
+
+(deftype cpu-state () '(member :running :halted :waiting))
+(deftype level-mask () '(unsigned-byte 8))   ; bit n = level n, 1-7; bit 0 unused
+(deftype fault-kind () '(member nil :fetch :read :write :protected))
+
+(defclass j18-cpu ()
+  (;; Registers.
+   (regs :accessor regs
+         :initform (make-array 7 :element-type 'word :initial-element 0)
+         :type (simple-array word (7))
+         :documentation "R0-R6. Reg code 7 is ISP or 'no register' by instruction, never an index here.")
+   (pc  :accessor pc  :initform 0 :type word)
+   (isp :accessor isp :initform 0 :type word
+        :documentation "Interrupt stack pointer, PI's data word. Resets to 0; the first push wraps to 777777.")
+   (st  :accessor st  :initform 0 :type word
+        :documentation "Status word: C V ND T in bits 0-3, U at 9, PRI at 10-12.")
+   ;; Execution state.
+   (state :accessor state :initform :running :type cpu-state
+          :documentation "Running takes any interrupt above PRI; waiting likewise and becomes running;
+halted takes only level 7 and becomes running.")
+   (halt-code :accessor halt-code :initform 0 :type (unsigned-byte 12))
+   ;; The PI device.
+   (irq :accessor irq :initform 0 :type level-mask
+        :documentation "Levels currently requesting, set by devices and the console key.")
+   (pi-enable :accessor pi-enable :initform 0 :type level-mask
+              :documentation "The PI CSR's enabled levels. A level interrupts when requested, enabled and above PRI.")
+   ;; The APR device.
+   (lbase :accessor lbase :initform 0 :type word)
+   (llim  :accessor llim  :initform 0 :type word :documentation "Low-segment limit in words; 0 means no segment.")
+   (hbase :accessor hbase :initform 0 :type word)
+   (hlim  :accessor hlim  :initform 0 :type word)
+   (hprot :accessor hprot :initform nil :documentation "High segment write-protected.")
+   (fault-addr :accessor fault-addr :initform 0 :type word
+               :documentation "Virtual address of the last fault, or the executed address of a trap under XCT.")
+   (fault-kind :accessor fault-kind :initform nil :type fault-kind)
+   ;; Bookkeeping.
+   (icount :accessor icount :initform 0 :type (integer 0)
+           :documentation "Instructions retired, for the clock, for tests and for single-step.")
+   (memory :accessor memory
+           :initform (make-array +memory-words+ :element-type 'word :initial-element 0)
+           :type (simple-array word (#.(expt 2 18))))))
+
+(defmacro with-cpu ((cpu) &body body)
+  "Bind every accessor as a place: (with-cpu (cpu) (setf pc 0))."
+  `(with-accessors ((regs regs) (pc pc) (isp isp) (st st)
+                    (state state) (halt-code halt-code)
+                    (irq irq) (pi-enable pi-enable)
+                    (lbase lbase) (llim llim) (hbase hbase) (hlim hlim) (hprot hprot)
+                    (fault-addr fault-addr) (fault-kind fault-kind)
+                    (icount icount) (memory memory))
+       ,cpu
+     (declare (ignorable regs pc isp st state halt-code irq pi-enable
+                         lbase llim hbase hlim hprot fault-addr fault-kind
+                         icount memory))
+     ,@body))
+
+;;; Status word fields.
+(define-constant +st-c+   (byte 1 0))
+(define-constant +st-v+   (byte 1 1))
+(define-constant +st-nd+  (byte 1 2))
+(define-constant +st-t+   (byte 1 3))
+(define-constant +st-u+   (byte 1 9))
+(define-constant +st-pri+ (byte 3 10))
+
+;;; Per-instruction context: live while one instruction runs, unwound by
+;;; any trap, so these are specials bound around the instruction, not slots.
+(defvar *xct-depth* 0
+  "How many XCTs deep the current instruction is; a chain deeper than four traps.")
+(defvar *pxct-reads* nil
+  "PXCT bit 0: the executed instruction's operand reads go through the user segments.")
+(defvar *pxct-writes* nil
+  "PXCT bit 1: likewise its operand writes.")
+
+(defmethod cpu-reset ((cpu j18-cpu))
+  "Reset per the conventions: PC 0, ISP 0, ST all zero but PRI = 7 (exec mode,
+T clear, flags clear), running, no requests, no levels enabled, no segments,
+no fault, counter zero. Registers and RAM undefined, rendered as zero."
+  (with-cpu (cpu)
+    (fill regs 0)
+    (fill memory 0)
+    (setf pc 0  isp 0  st (dpb 7 +st-pri+ 0)
+          state :running  halt-code 0
+          irq 0  pi-enable 0
+          lbase 0  llim 0  hbase 0  hlim 0  hprot nil
+          fault-addr 0  fault-kind nil
+          icount 0))
+  cpu)
