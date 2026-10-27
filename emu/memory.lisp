@@ -1,0 +1,74 @@
+;;;; emu/memory.lisp -- traps, address translation and the memory ports.
+;;;; Source of truth: doc/design.md "Protection and privilege" (segments,
+;;;; what traps, faults not restartable) and "Interrupts and traps" (vectors).
+
+(in-package #:j18/emu)
+
+(deftype trap-kind () '(member :illegal :privileged :bounds :trace))
+
+(define-condition machine-trap (error)
+  ((kind    :initarg :kind    :reader trap-kind)
+   (address :initarg :address :reader trap-address :initform nil))
+  (:documentation "Raised from inside an instruction. The cycle loop catches it
+and enters the vector: 60 illegal, 62 privileged, 64 bounds, 66 trace.")
+  (:report (lambda (c s)
+             (format s "~(~A~) trap~@[ at ~O~]" (trap-kind c) (trap-address c)))))
+
+(defun trap (cpu kind &optional address fault-kind)
+  "Abandon the current instruction with a KIND trap. A memory fault also
+records the virtual ADDRESS and the FAULT-KIND (:fetch, :read, :write or
+:protected) in APR for the handler; the instruction is not restartable."
+  (when fault-kind
+    (setf (fault-addr cpu) address
+          (fault-kind cpu) fault-kind))
+  (error 'machine-trap :kind kind :address address))
+
+(declaim (inline reg (setf reg)))
+(defun reg (cpu n)
+  "Rn, 0-6. Idx 7 is the PC and is never looked up here."
+  (aref (regs cpu) n))
+(defun (setf reg) (value cpu n)
+  (setf (aref (regs cpu) n) (& value +word-mask+)))
+
+(defun user-context-p (cpu access)
+  "Is an ACCESS (:fetch, :read or :write) checked and relocated: user mode,
+or exec mode under a PXCT whose context bits name that direction. A fetch
+is never PXCT'd; the instruction itself is the kernel's."
+  (or (= 1 (ldb +st-u+ (st cpu)))
+      (and (eq access :read)  *pxct-reads*)
+      (and (eq access :write) *pxct-writes*)))
+
+(defun translate (cpu address access)
+  "Virtual word ADDRESS to physical. Exec mode is the identity. In the user
+context bit 17 picks the segment, the offset below it is checked against
+the limit and added to the base; a protected high segment refuses writes
+and the add may not carry out of 18 bits, so a bad base cannot reach the
+kernel. A limit of zero is no segment at all."
+  (if (not (user-context-p cpu access))
+      address
+      (let* ((high   (logbitp 17 address))
+             (offset (& address #o377777))
+             (base   (if high (hbase cpu) (lbase cpu)))
+             (limit  (if high (hlim cpu) (llim cpu)))
+             (physical (+ base offset)))
+        (cond ((>= offset limit)
+               (trap cpu :bounds address access))
+              ((and high (hprot cpu) (eq access :write))
+               (trap cpu :bounds address :protected))
+              ((> physical +word-mask+)
+               (trap cpu :bounds address access))
+              (t physical)))))
+
+(defun read-word (cpu address &optional (access :read))
+  (aref (memory cpu) (translate cpu address access)))
+
+(defun write-word (cpu address value)
+  (setf (aref (memory cpu) (translate cpu address :write))
+        (& value +word-mask+)))
+
+(defun fetch-extension (cpu)
+  "The extension word after the instruction. PC steps past it first, so a
+PC-relative operand measured from (pc cpu) afterwards is measured from the
+next instruction, as the conventions require."
+  (prog1 (read-word cpu (pc cpu) :fetch)
+    (setf (pc cpu) (word+ (pc cpu) 1))))
