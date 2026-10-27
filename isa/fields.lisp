@@ -36,3 +36,14 @@
 (defun word+ (&rest addends)
   "Sum modulo 2^18: address arithmetic wraps, as it does on the PDP-11."
   (& (apply #'+ addends) +word-mask+))
+
+(defun signed (value &optional (bits +word-bits+))
+  "VALUE, a BITS-wide field, read as two's complement."
+  (if (logbitp (1- bits) value) (- value (ash 1 bits)) value))
+
+(defun condition-holds-p (aux value)
+  "Does the 18-bit VALUE, read as signed, satisfy the condition AUX names?"
+  (let ((v (signed value)))
+    (ecase (aref +conditions+ aux)
+      (:never nil)      (:e (= v 0))   (:l (< v 0))   (:le (<= v 0))
+      (:always t)       (:n (/= v 0))  (:ge (>= v 0)) (:g (> v 0)))))

@@ -1,0 +1,160 @@
+;;;; emu/cycle.lisp -- the cycle loop: fetch, decode, execute, and the one
+;;;; entry path for traps and interrupts.
+;;;; Source of truth: doc/design.md "Interrupts and traps" (entry, slots,
+;;;; priority, taken between instructions), doc/instruction-set.md
+;;;; "Conventions" (saved PC past the whole instruction, side effects,
+;;;; illegal encodings) and "System" (XCT, WAIT, SPL, HALT).
+
+(in-package #:j18/emu)
+
+;;; Executors: a second 64-vector keyed by opcode. The ISA table stays pure
+;;; data; this is where an opcode gets its meaning. An executor runs with PC
+;;; past the instruction word and returns an outcome: :next, :skip the
+;;; following instruction, :jump (it set PC itself), or :restart (BLT
+;;; yielding to an interrupt: PC goes back to the instruction's start).
+
+(defparameter *executors* (make-array 64 :initial-element nil)
+  "Indexed by opcode. Nil traps as illegal, which is what an unassigned opcode is.")
+
+(defmacro define-executor (opcode (cpu word entry) &body body)
+  `(setf (aref *executors* ,opcode)
+         (lambda (,cpu ,word ,entry)
+           (declare (ignorable ,entry))
+           ,@body)))
+
+;;; Decode checks: everything that can be known from the word and the table,
+;;; trapped before any operand side effect. The per-aux exceptions (IMUL on
+;;; R6, MOVNS with reg 7, the C shifts on R6) belong to their executors.
+
+(defun check-word (cpu word entry)
+  "Trap :illegal for an unassigned opcode, a reg code the entry's reg kind
+forbids, or a reserved aux."
+  (unless entry (trap cpu :illegal))
+  (let ((reg (ldb +reg-field+ word))
+        (aux (ldb +aux-field+ word)))
+    (when (member (instruction-format entry) '(:operand :mask))
+      (ecase (instruction-reg entry)
+        (:register (when (= reg 7) (trap cpu :illegal)))
+        (:pair     (when (>= reg 6) (trap cpu :illegal)))
+        ((:stack :optional :mask :ignored))))
+    (when (eq (instruction-format entry) :operand)
+      (ecase (instruction-aux entry)
+        (:function      (unless (aref (instruction-names entry) aux) (trap cpu :illegal)))
+        ((:none :flags) (unless (zerop aux) (trap cpu :illegal)))
+        (:context       (when (logbitp 2 aux) (trap cpu :illegal)))
+        ((:condition :level))))))
+
+(defun execute (cpu word)
+  "Decode and run WORD, PC already past it. Returns the executor's outcome."
+  (let* ((opcode (ldb +opcode-field+ word))
+         (entry (instruction opcode))
+         (executor (aref *executors* opcode)))
+    (check-word cpu word entry)
+    (unless executor (trap cpu :illegal))
+    (funcall executor cpu word entry)))
+
+;;; Helpers executors share.
+
+(defun user-mode-p (cpu)
+  (= 1 (ldb +st-u+ (st cpu))))
+
+(defun require-exec (cpu)
+  "The privileged instructions call this first: HALT, WAIT, SPL, PXCT."
+  (when (user-mode-p cpu) (trap cpu :privileged)))
+
+(defun sreg (cpu n)
+  "The stack register of PUSH, POP and PUSHJ: reg code 7 names ISP."
+  (if (= n 7) (isp cpu) (reg cpu n)))
+
+(defun (setf sreg) (value cpu n)
+  (if (= n 7)
+      (setf (isp cpu) (& value +word-mask+))
+      (setf (reg cpu n) value)))
+
+;;; Entry. The slot map: TRAP 40, levels 1-7 at 42-56, illegal 60,
+;;; privileged 62, bounds 64, trace 66.
+
+(defconstant +trap-slot+ #o40)
+
+(defun level-slot (level)
+  (+ #o40 (* 2 level)))
+
+(defun trap-slot (kind)
+  (ecase kind
+    (:illegal #o60) (:privileged #o62) (:bounds #o64) (:trace #o66)))
+
+(defun push-isp (cpu value)
+  "A push on the interrupt stack, in physical memory: ISP is the kernel's
+and the entry must not fault, whatever mode or PXCT context it came from."
+  (with-cpu (cpu)
+    (setf isp (word+ isp -1))
+    (setf (aref memory isp) (& value +word-mask+))))
+
+(defun enter (cpu slot &optional level)
+  "The hardware's PUSH ISP, {ST, PC}, then clear U and T, set PRI to LEVEL
+for an interrupt, and fetch the slot. The ST pushed is the old one; the push
+happens in the new mode. Cannot fault, so a trap never raises a second one."
+  (with-cpu (cpu)
+    (let ((old-st st))
+      (setf st (dpb 0 +st-u+ (dpb 0 +st-t+ st)))
+      (when level (setf st (dpb level +st-pri+ st)))
+      (push-isp cpu old-st)
+      (push-isp cpu pc)
+      (setf pc slot))))
+
+;;; Interrupts, taken between instructions.
+
+(defun pending-level (cpu)
+  "The highest level requested, enabled and above PRI, or nil."
+  (with-cpu (cpu)
+    (loop with ready = (& irq pi-enable)
+          for level from 7 above (ldb +st-pri+ st)
+          when (logbitp level ready) return level)))
+
+(defun take-interrupt (cpu)
+  "Enter the pending level if there is one. Running and waiting take any
+level above PRI; halted takes only 7, the console. Returns the level taken."
+  (with-cpu (cpu)
+    (let ((level (pending-level cpu)))
+      (when (and level (or (not (eq state :halted)) (= level 7)))
+        (setf state :running)
+        (enter cpu (level-slot level) level)
+        level))))
+
+;;; The loop.
+
+(defun cycle (cpu)
+  "One instruction: fetch, execute, apply the outcome; on a trap, save the
+PC past the whole instruction, start plus INSTRUCTION-LENGTH, wherever
+evaluation stopped, and enter its slot. Then the trace trap if T was set
+when the instruction began, then an interrupt if one is due."
+  (with-cpu (cpu)
+    (let ((start pc)
+          (traced (= 1 (ldb +st-t+ st)))
+          (word nil))
+      (handler-case
+          (progn
+            (setf word (fetch cpu))
+            (ecase (execute cpu word)
+              (:next)
+              (:skip    (setf pc (word+ pc (instruction-length (read-word cpu pc :fetch)))))
+              (:jump)
+              (:restart (setf pc start))))
+        (machine-trap (condition)
+          (setf pc (if word (word+ start (instruction-length word)) start))
+          (enter cpu (trap-slot (trap-kind condition)))))
+      (incf icount)
+      (when traced (enter cpu (trap-slot :trace)))
+      (take-interrupt cpu)
+      cpu)))
+
+(defun run (cpu &key (budget most-positive-fixnum))
+  "Cycle until the processor halts or waits, or BUDGET instructions have
+run. A halted or waiting processor is woken only by an interrupt, so each
+call checks for one first; a budget of 0 is that check alone. Returns the
+state, so the REPL can read the halt code and continue at PC."
+  (loop
+    (unless (eq (state cpu) :running) (take-interrupt cpu))
+    (unless (eq (state cpu) :running) (return (state cpu)))
+    (when (minusp (decf budget)) (return :running))
+    (cycle cpu)))

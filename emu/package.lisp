@@ -5,11 +5,16 @@
            #:state #:halt-code #:irq #:pi-enable
            #:lbase #:llim #:hbase #:hlim #:hprot #:fault-addr #:fault-kind
            #:icount
-           #:*xct-depth* #:*pxct-reads* #:*pxct-writes*
+           #:*xct-depth* #:*pxct-reads* #:*pxct-writes* #:*executed-address*
            #:+st-c+ #:+st-v+ #:+st-nd+ #:+st-t+ #:+st-u+ #:+st-pri+
            ;; memory
            #:machine-trap #:trap-kind #:trap-address #:trap
-           #:reg #:translate #:read-word #:write-word #:fetch-extension
+           #:reg #:translate #:read-word #:write-word #:fetch #:fetch-extension
            ;; operands
            #:operand #:operand-kind #:operand-address #:operand-value
-           #:evaluate-operand))
+           #:evaluate-operand
+           ;; cycle
+           #:*executors* #:define-executor #:check-word #:execute
+           #:enter #:trap-slot #:level-slot #:+trap-slot+
+           #:pending-level #:take-interrupt #:cycle #:run
+           #:sreg #:user-mode-p #:require-exec))

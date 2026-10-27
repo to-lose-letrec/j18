@@ -25,7 +25,10 @@
   :components ((:file "emu/package")
                (:file "emu/cpu")
                (:file "emu/memory")
-               (:file "emu/operand")))
+               (:file "emu/operand")
+               (:file "emu/cycle")
+               (:file "emu/control")
+               (:file "emu/skip")))
 
 (asdf:defsystem #:j18/tests
   :depends-on (#:j18 #:fiveam)

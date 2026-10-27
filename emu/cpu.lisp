@@ -76,6 +76,10 @@ halted takes only level 7 and becomes running.")
   "PXCT bit 0: the executed instruction's operand reads go through the user segments.")
 (defvar *pxct-writes* nil
   "PXCT bit 1: likewise its operand writes.")
+(defvar *executed-address* nil
+  "Under XCT, the address of the instruction being executed. An illegal or
+privileged trap raised there records it in APR, since the saved PC is past
+the XCT; a memory fault records its own address as always.")
 
 (defmethod cpu-reset ((cpu j18-cpu))
   "Reset per the conventions: PC 0, ISP 0, ST all zero but PRI = 7 (exec mode,

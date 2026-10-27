@@ -18,9 +18,12 @@ and enters the vector: 60 illegal, 62 privileged, 64 bounds, 66 trace.")
   "Abandon the current instruction with a KIND trap. A memory fault also
 records the virtual ADDRESS and the FAULT-KIND (:fetch, :read, :write or
 :protected) in APR for the handler; the instruction is not restartable."
-  (when fault-kind
-    (setf (fault-addr cpu) address
-          (fault-kind cpu) fault-kind))
+  (cond (fault-kind
+         (setf (fault-addr cpu) address
+               (fault-kind cpu) fault-kind))
+        (*executed-address*
+         (setf (fault-addr cpu) *executed-address*
+               (fault-kind cpu) nil)))
   (error 'machine-trap :kind kind :address address))
 
 (declaim (inline reg (setf reg)))
@@ -66,9 +69,14 @@ kernel. A limit of zero is no segment at all."
   (setf (aref (memory cpu) (translate cpu address :write))
         (& value +word-mask+)))
 
+(defun fetch (cpu)
+  "The word at PC, with PC stepped past it. Instruction fetch is never
+PXCT'd: the instruction is the kernel's own."
+  (prog1 (read-word cpu (pc cpu) :fetch)
+    (setf (pc cpu) (word+ (pc cpu) 1))))
+
 (defun fetch-extension (cpu)
   "The extension word after the instruction. PC steps past it first, so a
 PC-relative operand measured from (pc cpu) afterwards is measured from the
 next instruction, as the conventions require."
-  (prog1 (read-word cpu (pc cpu) :fetch)
-    (setf (pc cpu) (word+ (pc cpu) 1))))
+  (fetch cpu))

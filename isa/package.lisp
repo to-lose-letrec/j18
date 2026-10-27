@@ -10,5 +10,5 @@
            #:instruction-target #:instruction-reg #:instruction-aux #:instruction-names
            #:instruction-immediate #:instruction-suffix
            #:compose-mnemonic #:parse-mnemonic #:word-mnemonic #:write-mnemonic-table #:+condition-letters+ #:+rejected-spellings+
-           #:opcode-format #:instruction-length
+           #:opcode-format #:instruction-length #:signed #:condition-holds-p
            #:& #:ior #:xor #:define-constant))
