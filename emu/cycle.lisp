@@ -211,9 +211,12 @@ instruction began, and an interrupt if one is due."
 (defun run (cpu &key (budget most-positive-fixnum))
   "Cycle until the processor halts or waits, or BUDGET instructions have
 run. A halted or waiting processor is woken only by an interrupt, so each
-call checks for one first; a budget of 0 is that check alone. Returns the
+call checks for one first; a budget of 0 is that check alone. Devices are
+polled once per iteration, running, waiting or halted, so host input
+arrives while the processor sleeps. Returns the
 state, so the REPL can read the halt code and continue at PC."
   (loop
+    (poll-devices cpu)
     (unless (eq (state cpu) :running) (take-interrupt cpu))
     (unless (eq (state cpu) :running) (return (state cpu)))
     (when (minusp (decf budget)) (return :running))

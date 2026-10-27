@@ -966,3 +966,77 @@ what keeps them one table."
           (executor (aref *executors* opcode)))
       (is (eq (and entry (/= opcode 0) t) (and executor t))
           "opcode ~2,'0O: entry ~A, executor ~A" opcode (and entry t) (and executor t)))))
+
+;;; The I/O page and the device protocol.
+
+(defclass probe (device) ()
+  (:documentation "A device whose word 1 reads 1234 and whose level is 4."))
+(defmethod device-read ((probe probe) word)
+  (if (= word 1) #o1234 (call-next-method)))
+(defmethod device-reset ((probe probe))
+  (setf (csr probe) 4)
+  (call-next-method))
+
+(defun probe-cpu ()
+  "A fresh cpu with a probe at block 2, 10040."
+  (let ((cpu (fresh-cpu)))
+    (install-device cpu (make-instance 'probe :cpu cpu :block 2))
+    cpu))
+
+(test the-io-page-is-routed-after-translation-and-an-absent-block-reads-zero
+  (let ((cpu (probe-cpu)))
+    (load-words cpu #o1000
+                (w #o10 1 3 7 0) #o10041                ; MOVE R1, @#10041: the probe's word 1
+                (w #o10 2 3 7 0) #o10061                ; MOVE R2, @#10061: no device there
+                (w #o11 2 3 7 0) #o10061)               ; MOVEM R2, @#10061: ignored
+    (dotimes (i 3) (cycle cpu))
+    (is (= #o1234 (reg cpu 1)))
+    (is (= 0 (reg cpu 2)))
+    (is (= #o1006 (pc cpu))))
+  (let ((cpu (probe-cpu)))                              ; a user segment mapped onto the page
+    (setf (lbase cpu) #o10000 (llim cpu) #o100 (st cpu) (dpb 1 +st-u+ 0))
+    (load-words cpu #o1000 (w #o10 1 3 7 0) #o41)       ; MOVE R1, @#41, user address 41
+    (setf (hbase cpu) #o1000 (hlim cpu) #o100)          ; and the code in the high segment
+    (setf (pc cpu) #o400000)
+    (cycle cpu)
+    (is (= #o1234 (reg cpu 1)))))
+
+(test a-device-requests-its-level-only-when-ready-and-enabled
+  (let* ((cpu (probe-cpu))
+         (probe (aref (devices cpu) 2)))
+    (setf (ready probe) t)
+    (is (= 0 (irq cpu)))                                ; ready, not enabled
+    (write-word cpu #o10040 (logior #o100 4))           ; enable at level 4
+    (is (= (ash 1 4) (irq cpu)))
+    (write-word cpu #o10040 4)                          ; enable off
+    (is (= 0 (irq cpu)))
+    (write-word cpu #o10040 (logior #o100 4))
+    (setf (ready probe) nil)                            ; taken
+    (is (= 0 (irq cpu)))))
+
+(test apr-exposes-the-segments-and-the-fault
+  (let ((cpu (fresh-cpu)))
+    (write-word cpu #o17762 #o2000)                     ; LBASE
+    (write-word cpu #o17763 #o10)                       ; LLIM: ten words
+    (write-word cpu #o17765 (logior #o400000 #o100))    ; HLIM 100, protected
+    (is (= #o2000 (lbase cpu)))
+    (is (= #o100 (hlim cpu)))
+    (is (hprot cpu))
+    (setf (hbase cpu) #o1000 (st cpu) (dpb 1 +st-u+ 0) (pc cpu) #o400000)
+    (load-words cpu #o1000 (w #o10 1 3 7 0) #o20)       ; MOVE R1, @#20: past the limit
+    (cycle cpu)
+    (is (= #o64 (pc cpu)))                              ; the bounds trap, now in exec mode
+    (is (= 2 (read-word cpu #o17760)))                  ; a read fault
+    (is (= #o20 (read-word cpu #o17761)))))
+
+(test pi-exposes-the-masks-isp-and-isplim
+  (let ((cpu (probe-cpu)))
+    (write-word cpu #o17741 #o600)                      ; ISP
+    (write-word cpu #o17742 #o500)                      ; ISPLIM
+    (write-word cpu #o17740 #o20)                       ; enable level 4 only
+    (is (= #o600 (isp cpu)))
+    (is (= #o500 (isplim cpu)))
+    (is (= #x10 (pi-enable cpu)))
+    (write-word cpu #o10040 (logior #o100 4))           ; the probe, enabled at 4
+    (setf (ready (aref (devices cpu) 2)) t)
+    (is (= (logior #o20 (ash (ash 1 4) 10)) (read-word cpu #o17740)))))

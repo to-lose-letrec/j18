@@ -44,6 +44,10 @@ raises the stack trap; any other entry beginning below it halts. 0 checks nothin
    (fault-addr :accessor fault-addr :initform 0 :type word
                :documentation "Virtual address of the last fault, or the executed address of a trap under XCT.")
    (fault-kind :accessor fault-kind :initform nil :type fault-kind)
+   ;; The I/O page: one slot per 16-word block, nil where no device is.
+   (devices :accessor devices
+            :initform (make-array 256 :initial-element nil)
+            :type (simple-vector 256))
    ;; Bookkeeping.
    (icount :accessor icount :initform 0 :type (integer 0)
            :documentation "Instructions retired, for the clock, for tests and for single-step.")
@@ -86,6 +90,9 @@ raises the stack trap; any other entry beginning below it halts. 0 checks nothin
 privileged trap raised there records it in APR, since the saved PC is past
 the XCT; a memory fault records its own address as always.")
 
+(defgeneric device-reset (device)
+  (:documentation "Back to the power-on state: interrupt enable clear, READY as the device has it."))
+
 (defmethod cpu-reset ((cpu j18-cpu))
   "Reset per the conventions: PC 0, ISP 0, ST all zero but PRI = 7 (exec mode,
 T clear, flags clear), running, no requests, no levels enabled, no segments,
@@ -98,5 +105,6 @@ no fault, counter zero. Registers and RAM undefined, rendered as zero."
           irq 0  pi-enable 0  isplim 0  stack-crossed nil
           lbase 0  llim 0  hbase 0  hlim 0  hprot nil
           fault-addr 0  fault-kind nil
-          icount 0))
+          icount 0)
+    (loop for device across (devices cpu) when device do (device-reset device)))
   cpu)

@@ -17,4 +17,11 @@
            #:*executors* #:define-executor #:check-word #:execute
            #:enter #:trap-slot #:level-slot #:+trap-slot+ #:+stack-halt+ #:move-isp
            #:pending-level #:take-interrupt #:cycle #:run
-           #:sreg #:user-mode-p #:require-exec))
+           #:sreg #:user-mode-p #:require-exec
+           ;; devices
+           #:+io-base+ #:+io-limit+ #:io-page-p #:io-read #:io-write
+           #:devices #:device #:device-cpu #:device-block #:csr
+           #:device-read #:device-write #:device-poll #:device-reset
+           #:+csr-ready+ #:+csr-error+ #:+csr-enable+ #:+csr-level+
+           #:ready #:requesting-p #:refresh-requests #:install-device #:poll-devices
+           #:apr #:pi-device #:+apr-block+ #:+pi-block+))

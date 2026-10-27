@@ -62,12 +62,25 @@ kernel. A limit of zero is no segment at all."
                (trap cpu :bounds address access))
               (t physical)))))
 
+;;; The I/O page, 10000-17777, is routed after translation, so a user
+;;; program reaches a device only through a segment the kernel mapped.
+(defconstant +io-base+  #o10000)
+(defconstant +io-limit+ #o20000)
+
+(defun io-page-p (physical)
+  (<= +io-base+ physical (1- +io-limit+)))
+
 (defun read-word (cpu address &optional (access :read))
-  (aref (memory cpu) (translate cpu address access)))
+  (let ((physical (translate cpu address access)))
+    (if (io-page-p physical)
+        (io-read cpu physical)
+        (aref (memory cpu) physical))))
 
 (defun write-word (cpu address value)
-  (setf (aref (memory cpu) (translate cpu address :write))
-        (& value +word-mask+)))
+  (let ((physical (translate cpu address :write)))
+    (if (io-page-p physical)
+        (io-write cpu physical (& value +word-mask+))
+        (setf (aref (memory cpu) physical) (& value +word-mask+)))))
 
 (defun fetch (cpu)
   "The word at PC, with PC stepped past it. Instruction fetch is never
