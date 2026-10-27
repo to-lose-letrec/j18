@@ -169,6 +169,12 @@ the error names the non-I form."
   (multiple-value-bind (opcode aux immediate) (parse-mnemonic (token-value token))
     (let* ((entry (instruction opcode))
            (insn (make-insn :entry entry :opcode opcode :aux aux :immediate immediate :reg 0)))
+      ;; PXCT bits, target: the context bits are written first, as SPL's level is.
+      (when (and (= opcode #o70) (string-equal (token-value token) "PXCT"))
+        (setf (insn-aux insn) (parse-small-number parser 3 "PXCT's context bits"))
+        (when (zerop (insn-aux insn))
+          (signal-semantic-error (last-token parser) "PXCT takes context bits 1 to 3; 0 is XCT"))
+        (expect parser :comma))
       (ecase (instruction-format entry)
         (:operand
          (let ((reg-rule (instruction-reg entry)))
@@ -222,6 +228,46 @@ the error names the non-I form."
     (unless (<= 0 value limit)
       (signal-semantic-error token "~A is 0 to ~O" what limit))
     value))
+
+;;; Aliases and macros, in front of the mnemonic lookup. Each is a fixed
+;;; rewriting the doc names: POPJ and RTI are POPs, NOP is one word, SETZ
+;;; and SETO are the memory forms in mode 0, and the four PDP-10 I/O verbs
+;;; are MOVE and MOVEM on the device's block, CON on word 0 and DATA on
+;;; word 1.
+
+(defun alias-insn (opcode aux &key (reg 0) operand mask)
+  (make-insn :entry (instruction opcode) :opcode opcode :aux aux :reg reg
+             :operand operand :mask mask))
+
+(defun parse-io-macro (parser opcode word)
+  "CONI R, dev and kin: MOVE or MOVEM R, @#dev+WORD."
+  (let ((reg (parse-register parser)))
+    (expect parser :comma)
+    (let ((device (parse-expression parser)))
+      (alias-insn opcode 0 :reg reg
+                  :operand (make-operand :mode 3 :idx 7
+                                         :expr (if (zerop word)
+                                                   device
+                                                   `(:binary :plus ,device (:constant ,word))))))))
+
+(defparameter +aliases+
+  `(("POPJ"  . ,(lambda (parser) (alias-insn #o16 0 :reg (parse-register parser) :mask #o200)))
+    ("RTI"   . ,(lambda (parser) (declare (ignore parser)) (alias-insn #o16 0 :reg 7 :mask #o600)))
+    ("NOP"   . ,(lambda (parser) (declare (ignore parser))
+                  (alias-insn #o07 0 :operand (make-operand :mode 1 :idx 0))))
+    ("SETZ"  . ,(lambda (parser) (alias-insn #o11 1 :operand (make-operand :mode 0 :idx (parse-register parser)))))
+    ("SETO"  . ,(lambda (parser) (alias-insn #o11 2 :operand (make-operand :mode 0 :idx (parse-register parser)))))
+    ("CONI"  . ,(lambda (parser) (parse-io-macro parser #o10 0)))
+    ("DATAI" . ,(lambda (parser) (parse-io-macro parser #o10 1)))
+    ("CONO"  . ,(lambda (parser) (parse-io-macro parser #o11 0)))
+    ("DATAO" . ,(lambda (parser) (parse-io-macro parser #o11 1)))))
+
+(defun alias-p (token)
+  (and (eq (token-type token) :identifier)
+       (cdr (assoc (fold (token-value token)) +aliases+ :test #'string=))))
+
+(defparameter +predefined-symbols+ '(("APR" . #o17760) ("PI" . #o17740))
+  "The processor devices' blocks, for the I/O macros.")
 
 ;;; Pseudo-ops.
 
@@ -280,9 +326,11 @@ consuming the newline."
          (setf (stmt-kind stmt) (if (string= (first data) ".STRICT") :strict :data)
                (getf (stmt-data stmt) :op) data
                (stmt-size stmt) size)))
-      ((mnemonic-p token)
+      ((or (alias-p token) (mnemonic-p token))
        (consume-token parser)
-       (let ((insn (parse-instruction parser token)))
+       (let ((insn (if (alias-p token)
+                       (funcall (alias-p token) parser)
+                       (parse-instruction parser token))))
          (setf (stmt-kind stmt) :instruction
                (getf (stmt-data stmt) :insn) insn
                (stmt-size stmt) (case (instruction-format (insn-entry insn))
@@ -456,6 +504,10 @@ expressions are already defined take their values now, so that .= and
   "Assemble SOURCE; the result's errors list is empty on success."
   (let* ((assembly (make-assembly :strict strict))
          (lines (source-lines source))
+         (predefined (loop for (name . value) in +predefined-symbols+
+                           do (define-symbol (assembly-symbols assembly) name value
+                                             (make-token :type :identifier :value name :line 0)
+                                             :assigned t)))
          (tokens (handler-case (tokenize (if (and (plusp (length source))
                                                    (char/= (char source (1- (length source))) #\Newline))
                                               (concatenate 'string source (string #\Newline))
@@ -465,6 +517,7 @@ expressions are already defined take their values now, so that .= and
                      (note-error assembly (make-condition 'syntax-error :line 0 :column 0
                                                                         :message (princ-to-string e)))
                      nil))))
+    (declare (ignore predefined))
     (when tokens
       (setf (assembly-statements assembly) (pass-one assembly tokens lines))
       (pass-two assembly)

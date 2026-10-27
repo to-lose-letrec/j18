@@ -169,3 +169,23 @@ STR:    .ASCIZ  \"Hello, world!\\n\"
   (is (equal '(#o1) (words-of (format nil ".STRICT~%SIXCHR: .WORD 1"))))
   (is (search "strict mode allows six" (first (words-of (format nil ".STRICT~%SEVENCH: .WORD 1")))))
   (is (equal '(#o1) (words-of "longname: .WORD 1"))))                                              ; default mode: any length
+
+(test the-io-macros-expand-to-absolute-moves-on-the-block
+  (is (equal '(#o100370 #o17740) (words-of "CONI R0, PI")))
+  (is (equal '(#o100370 #o17741) (words-of "DATAI R0, PI")))
+  (is (equal '(#o111370 #o17760) (words-of "CONO R1, APR")))
+  (is (equal '(#o111370 #o10041) (words-of (format nil "UART=10040~%DATAO R1, UART")))))
+
+(test aliases-and-system-forms-encode-their-fields
+  (is (equal '(#o166200) (words-of "POPJ R6")))
+  (is (equal '(#o167600) (words-of "RTI")))
+  (is (equal '(#o070100) (words-of "NOP")))
+  (is (equal '(#o110031) (words-of "SETZ R3")))
+  (is (equal '(#o110032) (words-of "SETO R3")))
+  (is (equal '(#o070114) (words-of "JUMPA (R1)")))
+  (is (equal '(#o720007) (words-of "SPL 7")))
+  (is (equal '(#o710000) (words-of "WAIT")))
+  (is (equal '(#o700110) (words-of "XCT (R1)")))
+  (is (equal '(#o700113) (words-of "PXCT 3, (R1)")))
+  (is (search "0 is XCT" (first (words-of "PXCT 0, (R1)"))))
+  (is (search "takes an address" (first (words-of "XCT R1")))))
