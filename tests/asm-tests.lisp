@@ -148,3 +148,24 @@ STR:    .ASCIZ  \"Hello, world!\\n\"
   (is (equal '(#o030000 #o037776) (words-of (format nil "A: JRST B~%B: JRST A"))))
   (let ((errors (words-of "JRST .+10001")))
     (is (search "JRST reaches" (first errors)))))
+
+(test the-pseudo-ops-lay-out-data
+  (is (equal '(1 #o777777 3) (words-of ".WORD 1, -1, 3")))
+  (is (equal '(#o001002 #o003000) (words-of ".BYTE 1, 2, 3")))         ; high byte first, odd count padded
+  (is (equal '(0 0 0) (words-of ".BLKW 3")))
+  (is (equal '(#o101102 #o103000) (words-of ".ASCII \"ABC\"")))
+  (is (equal '(#o101102 #o000000) (words-of ".ASCIZ \"AB\"")))         ; the NUL, then padding
+  (is (equal '(#o414243 #o440000) (words-of ".SIXBIT \"ABCD\"")))     ; ASCII - 40, three per word, space padded
+  (let ((assembly (assemble-string (format nil ".=1000~%A: .WORD 5~%"))))
+    (is (= #o1000 (assembly-origin assembly)))
+    (is (= #o1000 (sym-value (lookup (assembly-symbols assembly) "a"))))))
+
+(test symbols-fold-case-resolve-forward-and-refuse-redefinition
+  (is (equal '(#o101670 #o0 #o5) (words-of (format nil "MOVE R1, target~%Target: .WORD 5"))))   ; forward, folded; next word is TARGET
+  (is (equal '(#o7 #o7) (words-of (format nil "n=3~%.WORD n*2+1~%N=7~%.WORD n"))))              ; = may reassign
+  (is (search "already defined at line 1" (first (words-of (format nil "A: .WORD 1~%A: .WORD 2")))))
+  (is (search "is undefined" (first (words-of "MOVE R1, nowhere"))))
+  (is (search "register name" (first (words-of "R1=5"))))
+  (is (equal '(#o1) (words-of (format nil ".STRICT~%SIXCHR: .WORD 1"))))
+  (is (search "strict mode allows six" (first (words-of (format nil ".STRICT~%SEVENCH: .WORD 1")))))
+  (is (equal '(#o1) (words-of "longname: .WORD 1"))))                                              ; default mode: any length

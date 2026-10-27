@@ -65,14 +65,10 @@ errors, citing the first definition; a name set by = may be set again by =."
         when (null (sym-token entry)) collect entry))
 
 ;;; Strict mode: the ROM build's rule, at most six characters from the
-;;; SIXBIT set, an error rather than a truncation. SIXBIT is ASCII 040-137
-;;; after folding, so lower case folds first and is fine.
-
-(defun sixbit-char-p (char)
-  (<= #o40 (char-code (char-upcase char)) #o137))
+;;; SIXBIT set, an error rather than a truncation. Every character the
+;;; lexer admits in an identifier folds into SIXBIT (040-137), so length
+;;; is the whole check.
 
 (defun check-strict (name token)
   (when (> (length name) 6)
-    (signal-semantic-error token "~A is ~D characters; strict mode allows six" name (length name)))
-  (unless (every #'sixbit-char-p name)
-    (signal-semantic-error token "~A is not a SIXBIT name" name)))
+    (signal-semantic-error token "~A is ~D characters; strict mode allows six" name (length name))))
