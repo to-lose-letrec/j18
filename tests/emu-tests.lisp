@@ -1040,3 +1040,64 @@ what keeps them one table."
     (write-word cpu #o10040 (logior #o100 4))           ; the probe, enabled at 4
     (setf (ready (aref (devices cpu) 2)) t)
     (is (= (logior #o20 (ash (ash 1 4) 10)) (read-word cpu #o17740)))))
+
+;;; The UART.
+
+(defun list-input (octets)
+  "An INPUT function handing out OCTETS in order."
+  (lambda () (pop octets)))
+
+(defun uart-cpu (octets)
+  "A fresh cpu with the UART at blocks 2 and 3, OCTETS queued on the host
+side and the transmitter's output in a string stream, returned second."
+  (let* ((cpu (fresh-cpu))
+         (output (make-string-output-stream)))
+    (make-uart cpu :input (list-input octets) :output output)
+    (values cpu output)))
+
+(test uart-receive-end-to-end
+  "A kernel waiting at PRI 0 with the receiver enabled at level 4 takes
+the interrupt on a host character; the handler reads, takes and stores
+it, and the request drops."
+  (let ((cpu (uart-cpu '(#o101))))
+    (setf (st cpu) 0)                                   ; exec, PRI 0
+    (write-word cpu #o10040 (logior #o100 +uart-level+)) ; URCSR: enabled
+    (load-words cpu #o1000 (w #o71) (halt 7))           ; WAIT, then HALT 7
+    (load-words cpu (level-slot 4) (w #o07 0 3 7 4) #o2000)   ; JUMPA @#2000
+    (load-words cpu #o2000
+                (w #o10 0 3 7 0) #o10041                ; MOVE R0, @#URBUF
+                (w #o11 0 3 7 0) #o10042                ; MOVEM R0, @#URTAKE
+                (w #o11 0 3 7 0) #o3000                 ; MOVEM R0, @#3000
+                +rti+)
+    (is (eq :halted (run cpu :budget 100)))
+    (is (= 7 (halt-code cpu)))
+    (is (= #o101 (aref (memory cpu) #o3000)))
+    (is (= 0 (irq cpu)))
+    (is (= 0 (ldb +csr-ready+ (read-word cpu #o10040))))
+    (is (= #o101 (read-word cpu #o10041)))))            ; still readable, nothing consumed by reading
+
+(test uart-overrun-before-the-take-sets-error-and-loses-the-character
+  (let ((cpu (uart-cpu '(#o101 #o102))))
+    (write-word cpu #o10043 5)                          ; URBAUD: a character every five cycles
+    (load-words cpu #o1000 +nop+ +nop+ +nop+ +nop+ +nop+ +nop+ +nop+ +nop+ +nop+ +nop+ +nop+ +nop+)
+    (run cpu :budget 12)                                ; nobody takes it
+    (is (= 1 (ldb +csr-error+ (read-word cpu #o10040))))
+    (is (= #o101 (read-word cpu #o10041)))              ; the first character stands, the second is gone
+    (write-word cpu #o10042 0)                          ; the take clears READY and ERROR
+    (is (= 0 (ldb (byte 2 16) (read-word cpu #o10040))))))
+
+(test uart-transmit-strips-bit-8-and-ready-returns-after-the-divisor
+  (multiple-value-bind (cpu output) (uart-cpu nil)
+    (write-word cpu #o10060 (logior #o100 +uart-level+)) ; UXCSR: enabled
+    (is (= (ash 1 4) (irq cpu)))                         ; empty and enabled: requesting
+    (write-word cpu #o10043 3)                           ; URBAUD 3, in the receiver block, shared
+    (write-word cpu #o10061 #o501)                       ; UXBUF: 'A' with bit 8 set
+    (is (string= "A" (get-output-stream-string output)))
+    (is (= 0 (ldb +csr-ready+ (read-word cpu #o10060))))
+    (is (= 0 (irq cpu)))
+    (load-words cpu #o1000 +nop+ +nop+ +nop+ +nop+)
+    (run cpu :budget 2)
+    (is (= 0 (ldb +csr-ready+ (read-word cpu #o10060))))
+    (run cpu :budget 2)
+    (is (= 1 (ldb +csr-ready+ (read-word cpu #o10060))))
+    (is (= (ash 1 4) (irq cpu)))))

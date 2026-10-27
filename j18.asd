@@ -32,7 +32,8 @@
                (:file "emu/arith")
                (:file "emu/pairs")
                (:file "emu/skip")
-               (:file "emu/device")))
+               (:file "emu/device")
+               (:file "emu/uart")))
 
 (asdf:defsystem #:j18/tests
   :depends-on (#:j18 #:fiveam)
