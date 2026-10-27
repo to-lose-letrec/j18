@@ -111,12 +111,20 @@ happens in the new mode. Cannot fault, so a trap never raises a second one."
           for level from 7 above (ldb +st-pri+ st)
           when (logbitp level ready) return level)))
 
+(defun takes-level-p (state level)
+  "Which pending levels a processor in STATE answers. Running and waiting
+answer any level above PRI; halted answers only 7, the console key, which
+is how a halted machine resumes into the executive DDT."
+  (ecase state
+    ((:running :waiting) t)
+    (:halted (= level 7))))
+
 (defun take-interrupt (cpu)
-  "Enter the pending level if there is one. Running and waiting take any
-level above PRI; halted takes only 7, the console. Returns the level taken."
+  "Enter the pending level if there is one and the state takes it. Returns
+the level taken."
   (with-cpu (cpu)
     (let ((level (pending-level cpu)))
-      (when (and level (or (not (eq state :halted)) (= level 7)))
+      (when (and level (takes-level-p state level))
         (setf state :running)
         (enter cpu (level-slot level) level)
         level))))
