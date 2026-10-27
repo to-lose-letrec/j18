@@ -49,7 +49,8 @@
     (#\* . :multiply) (#\/ . :divide)
     (#\& . :and)      (#\! . :or)
     (#\= . :assign)
-    (#\{ . :lbrace)   (#\} . :rbrace)))   ; register lists: PUSH R6, {R0, R3}
+    (#\{ . :lbrace)   (#\} . :rbrace)     ; register lists: PUSH R6, {R0, R3}
+    (#\[ . :lbracket) (#\] . :rbracket))) ; grouping in expressions: #[A+B], unmistakable beside (Rn)
 
 (defun tok (lexer type &optional value (column (lexer-column lexer)))
   (make-token :type type :value value :line (lexer-line lexer) :column column))

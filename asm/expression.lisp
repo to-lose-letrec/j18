@@ -3,7 +3,10 @@
 ;;;; Cribbed in shape from cl-compiler's parse-arithmetic-expression and
 ;;;; eval-constant-expr, pruned to what an assembler needs: six binary
 ;;;; operators at two priorities, unary minus, parentheses, numbers,
-;;;; symbols, the location counter and one-character strings.
+;;;; symbols, the location counter and one-character strings. Brackets
+;;;; group exactly as parentheses do, each closer matching its own opener;
+;;;; they exist because ( means a register in operand position, so #[A+B]
+;;;; cannot be misread where #(A+B) can.
 ;;;;
 ;;;; Precedence, settled for the assembler: * / & bind tighter than + - !,
 ;;;; all left-associative, as a C programmer expects and as the pcc back
@@ -38,6 +41,7 @@ to the operand parser."
                (let ((op (pop operators)))
                  (case op
                    (:lparen (signal-syntax-error last "mismatched parentheses" ")"))
+                   (:lbracket (signal-syntax-error last "mismatched brackets" "]"))
                    (:negate (let ((x (pop values)))
                               (unless x (signal-syntax-error last "missing operand"))
                               (push `(:unary :minus ,x) values)))
@@ -46,7 +50,7 @@ to the operand parser."
                         (push `(:binary ,op ,left ,right) values))))))
              (top-priority ()
                (case (first operators)
-                 ((nil :lparen) 0)
+                 ((nil :lparen :lbracket) 0)
                  (:negate +unary-priority+)
                  (t (binary-priority (first operators)))))
              (finish ()
@@ -79,7 +83,7 @@ to the operand parser."
                             (setf expecting-operand nil))
                (:minus (consume-token parser) (push :negate operators))
                (:plus (consume-token parser))                     ; unary plus: nothing
-               (:lparen (consume-token parser) (push :lparen operators))
+               ((:lparen :lbracket) (push (token-type (consume-token parser)) operators))
                (t (return (finish)))))
             (t
              (case (token-type token)
@@ -89,12 +93,13 @@ to the operand parser."
                       do (reduce-top))
                 (push (token-type token) operators)
                 (setf expecting-operand t))
-               (:rparen
-                (if (member :lparen operators)
-                    (progn (consume-token parser)
-                           (loop until (eq (first operators) :lparen) do (reduce-top))
-                           (pop operators))
-                    (return (finish))))
+               ((:rparen :rbracket)
+                (let ((opener (if (eq (token-type token) :rparen) :lparen :lbracket)))
+                  (if (member opener operators)
+                      (progn (consume-token parser)
+                             (loop until (eq (first operators) opener) do (reduce-top))
+                             (pop operators))
+                      (return (finish)))))
                (t (return (finish))))))
           (setf last (or (last-token parser) last)))))))
 

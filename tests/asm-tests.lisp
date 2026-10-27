@@ -226,3 +226,11 @@ STR:    .ASCIZ  \"Hello, world!\\n\"
   (is (equal '(#o11 #o12)
              (words-of (format nil ".DEFINE INNER X~%        .WORD X~%.TERMIN~%.DEFINE OUTER X~%        INNER X+1~%        INNER X+2~%.TERMIN~%        OUTER 10~%"))))
   (is (search "calling itself" (first (words-of (format nil ".DEFINE LOOPY~%        LOOPY~%.TERMIN~%        LOOPY~%"))))))
+
+(test brackets-group-like-parentheses-and-match-their-own-kind
+  (is (= 9 (evaluate-string "[1+2]*3")))
+  (is (= 9 (evaluate-string "([1+2])*3")))
+  (is (equal '(#o101270 #o11) (words-of (format nil "A=1~%B=2~%MOVE R1, #[A+B]*3"))))
+  (is (typep (handler-case (progn (parse-expression (make-parser (tokenize "[1+2)"))) nil)
+               (assembly-error (e) e))
+             'syntax-error)))
