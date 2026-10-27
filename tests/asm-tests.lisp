@@ -33,3 +33,12 @@ the other, with backslash escapes; a newline inside is an error."
     (is (equal "a \"quoted\" word" (token-value (second tokens))))
     (is (equal '(65 7) (map 'list #'char-code (token-value (third tokens)))))
     (signals error (tokenize (format nil "\"open~%")))))
+
+(test brace-lists-lex-with-the-range-as-one-identifier
+  "Braces are tokens; R0..R6 is one identifier, since . is an identifier
+character, and the parser splits the range."
+  (let ((tokens (tokenize "PUSH ISP, {R0..R6, PC, ST}")))
+    (is (equal '(:identifier :identifier :comma :lbrace :identifier :comma
+                 :identifier :comma :identifier :rbrace)
+               (mapcar #'token-type tokens)))
+    (is (equal "R0..R6" (token-value (fifth tokens))))))

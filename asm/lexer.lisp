@@ -47,7 +47,8 @@
     (#\+ . :plus)     (#\- . :minus)
     (#\* . :multiply) (#\/ . :divide)
     (#\& . :and)      (#\! . :or)
-    (#\= . :assign)))
+    (#\= . :assign)
+    (#\{ . :lbrace)   (#\} . :rbrace)))   ; register lists: PUSH R6, {R0, R3}
 
 (defun tok (lexer type &optional value (column (lexer-column lexer)))
   (make-token :type type :value value :line (lexer-line lexer) :column column))
