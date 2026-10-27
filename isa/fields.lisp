@@ -41,9 +41,9 @@
   "VALUE, a BITS-wide field, read as two's complement."
   (if (logbitp (1- bits) value) (- value (ash 1 bits)) value))
 
-(defun condition-holds-p (aux value)
-  "Does the 18-bit VALUE, read as signed, satisfy the condition AUX names?"
-  (let ((v (signed value)))
-    (ecase (aref +conditions+ aux)
-      (:never nil)      (:e (= v 0))   (:l (< v 0))   (:le (<= v 0))
-      (:always t)       (:n (/= v 0))  (:ge (>= v 0)) (:g (> v 0)))))
+(defun condition-holds-p (aux n)
+  "Does the integer N satisfy the condition AUX names? The caller says what
+N is: a word read as signed, or the exact difference of a compare."
+  (ecase (aref +conditions+ aux)
+    (:never nil)      (:e (= n 0))   (:l (< n 0))   (:le (<= n 0))
+    (:always t)       (:n (/= n 0))  (:ge (>= n 0)) (:g (> n 0))))

@@ -60,7 +60,7 @@
 ;;; which forms a target and touches nothing.
 (define-executor #o07 (cpu word entry)
   (let ((address (target cpu word)))
-    (cond ((condition-holds-p (ldb +aux-field+ word) (reg cpu (ldb +reg-field+ word)))
+    (cond ((condition-holds-p (ldb +aux-field+ word) (signed (reg cpu (ldb +reg-field+ word))))
            (setf (pc cpu) address)
            :jump)
           (t :next))))

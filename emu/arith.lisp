@@ -33,7 +33,7 @@
     (unless (<= #o-400000 exact #o377777)
       (setf (ldb +st-v+ (st cpu)) 1))
     (setf (reg cpu n) result)
-    (if (condition-holds-p (ldb +aux-field+ word) result) :skip :next)))
+    (if (condition-holds-p (ldb +aux-field+ word) (signed result)) :skip :next)))
 
 (define-executor #o20 (cpu word entry) (add-or-subtract cpu word))
 (define-executor #o21 (cpu word entry) (add-or-subtract cpu word))

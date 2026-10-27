@@ -667,3 +667,78 @@ PC-relative operand measures from its own next word."
                 (w #o27 6 2 7 3) 1)                     ; LSHC R6, #1: no R7
     (dotimes (i 2) (cycle cpu))
     (is (trapped-p cpu))))
+
+;;; Test, skip and jump, opcodes 30-37. SKIP was tested with the loop.
+
+(test cam-compares-as-signed-and-camu-as-unsigned-on-the-exact-difference
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 1) #o377777)
+    (load-words cpu #o1000
+                (w #o30 1 2 7 7) #o400000               ; CAIG R1, -400000: skips, though the 18-bit difference is -1
+                (w #o10 2 2 7 0) 1                      ; MOVE R2, #1, skipped
+                (w #o31 1 2 7 7) #o777777               ; CAIGU R1, 777777: 377777 is below it
+                (w #o10 3 2 7 0) 1)                     ; MOVE R3, #1
+    (dotimes (i 3) (cycle cpu))
+    (is (= 0 (reg cpu 2)))
+    (is (= 1 (reg cpu 3)))
+    (is (= #o377777 (reg cpu 1)))))
+
+(test the-class-never-short-circuits-its-operand
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 2) #o2000)
+    (load-words cpu #o1000
+                (w #o30 1 2 2 0)                        ; CAM R1, (R2)+: never skips, still reads
+                (w #o10 3 2 7 0) 1)                     ; MOVE R3, #1
+    (dotimes (i 2) (cycle cpu))
+    (is (= #o2001 (reg cpu 2)))
+    (is (= 1 (reg cpu 3)))))
+
+(test tdn-tests-the-masked-bits-and-stores-nothing
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 1) #o12)
+    (load-words cpu #o1000
+                (w #o33 1 2 7 1) 2                      ; TRNE R1, 2: the bit is set, no skip
+                (w #o10 2 2 7 0) 1                      ; MOVE R2, #1
+                (w #o33 1 2 7 5) 2                      ; TRNN R1, 2: skip
+                (w #o10 3 2 7 0) 1)                     ; MOVE R3, #1, skipped
+    (dotimes (i 3) (cycle cpu))
+    (is (= 1 (reg cpu 2)))
+    (is (= 0 (reg cpu 3)))
+    (is (= #o12 (reg cpu 1)))))
+
+(test aos-and-sos-step-in-place-and-load-r-unless-7
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 2) #o10 (aref (memory cpu) #o2000) #o777777 (aref (memory cpu) #o2001) 5)
+    (load-words cpu #o1000
+                (w #o34 7 3 7 1) #o2000                 ; AOSE @#2000: 777777 + 1 = 0, skip, no register
+                (w #o10 3 2 7 0) 1                      ; MOVE R3, #1, skipped
+                (w #o35 1 3 7 0) #o2001                 ; SOS R1, @#2001: 4, into R1 too
+                (w #o34 1 0 2 0))                       ; AOS R1, R2: a register stepped in place
+    (dotimes (i 3) (cycle cpu))
+    (is (= 0 (aref (memory cpu) #o2000)))
+    (is (= 0 (reg cpu 3)))
+    (is (= 4 (aref (memory cpu) #o2001)))
+    (is (= #o11 (reg cpu 2)))
+    (is (= #o11 (reg cpu 1))))
+  (let ((cpu (fresh-cpu)))                              ; an immediate has no store
+    (setf (reg cpu 1) #o77)
+    (load-words cpu #o1000 (w #o34 1 2 7 0) 5)          ; AOS R1, #5
+    (cycle cpu)
+    (is (trapped-p cpu))
+    (is (= #o77 (reg cpu 1)))))
+
+(test aoj-and-soj-take-the-target-before-the-step
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 1) 2)
+    (load-words cpu #o1000
+                (w #o37 1 3 7 7) #o1000                 ; SOJG R1, @#1000: 2 -> 1, jump back
+                (w #o10 2 2 7 0) 1)                     ; MOVE R2, #1, reached when R1 hits 0
+    (dotimes (i 3) (cycle cpu))
+    (is (= 0 (reg cpu 1)))
+    (is (= 1 (reg cpu 2))))
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 1) #o2000)
+    (load-words cpu #o1000 (w #o36 1 1 1 4))            ; AOJA R1, (R1): where R1 pointed before the step
+    (cycle cpu)
+    (is (= #o2000 (pc cpu)))
+    (is (= #o2001 (reg cpu 1)))))
