@@ -178,7 +178,7 @@ Settled 2026-10-26.
 | 6 | SETCM | ¬op | complement, NOT |
 | 7 | reserved |  | traps to 60 |
 
-**27 Shifts R, op.** aux picks the kind. The count is the operand's value as a signed number: positive shifts left, negative right, the PDP-10's convention. The single-word forms shift R; the pair forms, the PDP-10's C suffix for combined, shift the 36-bit pair (R, R+1) as one quantity with R the high word, and trap on reg 6. A count at or beyond the width leaves a logical shift all zeros and an arithmetic one all sign bits; rotates take the count modulo the width. Flags: none, so a left ASH that loses significant bits sets nothing.
+**27 Shifts R, op.** aux picks the kind. The count is the operand's value as a signed number: positive shifts left, negative right, the PDP-10's convention. The single-word forms shift R; the pair forms, the PDP-10's C suffix for combined, shift the 36-bit pair (R, R+1) as one quantity with R the high word, and trap on reg 6. ASH keeps the sign bit where it is, as on the PDP-10: a left shift moves the magnitude beneath it, losing bits silently where the PDP-10 would set Overflow, and a right shift fills with the sign. A right count at or beyond the width leaves a logical shift all zeros and an arithmetic one all sign bits; a left one leaves zeros, or for ASH the sign over zeros; rotates take the count modulo the width. Flags: none, so a left ASH that loses significant bits sets nothing. Clarified 2026-10-27.
 
 | aux | Name | Width | A right shift fills with |
 | --- | --- | --- | --- |
