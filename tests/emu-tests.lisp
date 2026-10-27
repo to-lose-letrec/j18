@@ -1101,3 +1101,41 @@ it, and the request drops."
     (run cpu :budget 2)
     (is (= 1 (ldb +csr-ready+ (read-word cpu #o10060))))
     (is (= (ash 1 4) (irq cpu)))))
+
+;;; The whole line: words packed by hand to a file, read back, loaded
+;;; at 0, run from reset, polled out of the UART.
+
+(defun string-words (string)
+  "STRING as 9-bit bytes two to a word, high byte first, NUL-terminated."
+  (let* ((codes (append (map 'list #'char-code string) '(0)))
+         (padded (if (oddp (length codes)) (append codes '(0)) codes)))
+    (loop for (high low) on padded by #'cddr
+          collect (logior (ash high 9) low))))
+
+(defparameter +hello+
+  (append
+   (list (w #o10 1 2 7 0) #o30                ;  0 MOVE R1, #STR      byte index of STR, 14 * 2
+         (w #o12 0 2 1 0)                     ;  2 LOOP: LDB R0, (R1)+
+         (w #o07 0 3 7 1) #o13                ;  3 JUMPE R0, @#DONE
+         (w #o32 7 3 7 2) #o10060             ;  5 POLL: SKIPL @#UXCSR  transmitter ready?
+         (imm12 #o03 -3)                      ;  7 JRST POLL
+         (w #o11 0 3 7 0) #o10061             ; 10 MOVEM R0, @#UXBUF
+         (imm12 #o03 #o-11)                   ; 12 JRST LOOP
+         (halt 0))                            ; 13 DONE: HALT 0
+   (string-words (format nil "Hello, world!~%"))))   ; 14 STR
+
+(test hello-world-from-a-packed-image-through-the-uart
+  (let ((output (make-string-output-stream))
+        (octets (pack-words +hello+)))
+    (uiop:with-temporary-file (:pathname path :element-type '(unsigned-byte 8))
+      (with-open-file (file path :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
+        (write-sequence octets file))
+      (let ((cpu (cpu-reset (make-instance 'j18-cpu)))
+            (image (with-open-file (file path :element-type '(unsigned-byte 8))
+                     (let ((buffer (make-array (file-length file) :element-type '(unsigned-byte 8))))
+                       (read-sequence buffer file)
+                       buffer))))
+        (make-uart cpu :output output)
+        (is (= 20 (load-image cpu image)))      ; 12 words of code, 8 of string
+        (is (eq :halted (run cpu :budget 10000)))
+        (is (string= (format nil "Hello, world!~%") (get-output-stream-string output)))))))
