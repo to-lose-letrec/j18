@@ -72,7 +72,7 @@ SUFFIX: letters after the condition (U for CAMU)."
 (define-instruction #o21 "SUB" :aux :condition :immediate :append)
 (define-instruction #o22 "ADC" :aux :condition :immediate :append)
 (define-instruction #o23 "SBC" :aux :condition :immediate :append)
-(define-instruction #o24 "MUL" :reg :pair :aux :variant :immediate :append
+(define-instruction #o24 "MUL" :reg :register :aux :variant :immediate :append   ; IMUL admits reg 6
   :names ("MUL" "IMUL" "MULU" nil nil nil nil nil))
 (define-instruction #o25 "DIV" :reg :pair :aux :variant :immediate :append
   :names ("DIV" "IDIV" "DIVU" "IDIVU" nil nil nil nil))

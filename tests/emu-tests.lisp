@@ -504,3 +504,166 @@ PC-relative operand measures from its own next word."
     (load-words cpu #o1000 (w #o14 6 2 7 0) #o603)
     (cycle cpu)
     (is (trapped-p cpu))))
+
+;;; Arithmetic class, opcodes 20-27.
+
+(defun flag (cpu spec) (ldb spec (st cpu)))
+
+(test add-and-sub-write-c-as-carry-and-borrow
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 1) #o777777 (reg cpu 2) 0 (reg cpu 3) 5)
+    (load-words cpu #o1000
+                (w #o20 1 2 7 0) 1                      ; ADD R1, #1: carries out
+                (w #o21 2 2 7 0) 1                      ; SUB R2, #1: borrows
+                (w #o21 3 2 7 0) 3)                     ; SUB R3, #3: clears C
+    (cycle cpu)
+    (is (= 0 (reg cpu 1)))
+    (is (= 1 (flag cpu +st-c+)))
+    (cycle cpu)
+    (is (= #o777777 (reg cpu 2)))
+    (is (= 1 (flag cpu +st-c+)))
+    (cycle cpu)
+    (is (= 2 (reg cpu 3)))
+    (is (= 0 (flag cpu +st-c+)))))
+
+(test v-is-sticky-and-c-is-not
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 1) #o777777 (reg cpu 2) #o377777 (reg cpu 3) 1)
+    (load-words cpu #o1000
+                (w #o20 1 2 7 0) 1                      ; -1 + 1: C, no V
+                (w #o20 2 2 7 0) 1                      ; 377777 + 1: V, C cleared
+                (w #o20 3 2 7 0) 1)                     ; 1 + 1: V stays
+    (cycle cpu)
+    (is (= 1 (flag cpu +st-c+)))
+    (is (= 0 (flag cpu +st-v+)))
+    (cycle cpu)
+    (is (= #o400000 (reg cpu 2)))
+    (is (= 0 (flag cpu +st-c+)))
+    (is (= 1 (flag cpu +st-v+)))
+    (cycle cpu)
+    (is (= 1 (flag cpu +st-v+)))))
+
+(test adc-and-sbc-chain-without-inversion
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 0) 0 (reg cpu 1) #o777777)           ; the pair 0,777777
+    (load-words cpu #o1000
+                (w #o20 1 2 7 0) 1                      ; ADD R1, #1
+                (w #o22 0 2 7 0) 0                      ; ADC R0, #0: the carry in
+                (w #o21 1 2 7 0) 1                      ; SUB R1, #1
+                (w #o23 0 2 7 0) 0)                     ; SBC R0, #0: the borrow in
+    (dotimes (i 2) (cycle cpu))
+    (is (= 1 (reg cpu 0)))
+    (is (= 0 (reg cpu 1)))
+    (dotimes (i 2) (cycle cpu))
+    (is (= 0 (reg cpu 0)))
+    (is (= #o777777 (reg cpu 1)))))
+
+(test the-arithmetic-skip-tests-the-signed-result
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 3) 1)
+    (load-words cpu #o1000
+                (w #o20 1 2 7 2) #o777777               ; ADDL R1, #-1: result -1, skip
+                (w #o10 2 2 7 0) 1                      ; MOVE R2, #1, skipped
+                (w #o20 3 2 7 7) #o777777               ; ADDG R3, #-1: result 0, no skip
+                (w #o10 4 2 7 0) 1)                     ; MOVE R4, #1
+    (dotimes (i 3) (cycle cpu))
+    (is (= 0 (reg cpu 2)))
+    (is (= 1 (reg cpu 4)))))
+
+(test mul-fills-the-pair-and-imul-alone-admits-r6
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 0) #o777777 (reg cpu 2) #o777777 (reg cpu 6) 3)
+    (load-words cpu #o1000
+                (w #o24 0 2 7 0) 2                      ; MUL R0, #2: -1 x 2
+                (w #o24 2 2 7 2) #o777777               ; MULU R2, #777777: (2^18-1)^2
+                (w #o24 6 2 7 1) #o777777)              ; IMUL R6, #-1: low word only
+    (dotimes (i 3) (cycle cpu))
+    (is (= #o777777 (reg cpu 0)))
+    (is (= #o777776 (reg cpu 1)))
+    (is (= #o777776 (reg cpu 2)))
+    (is (= 1 (reg cpu 3)))
+    (is (= #o777775 (reg cpu 6))))
+  (let ((cpu (fresh-cpu)))
+    (load-words cpu #o1000 (w #o24 6 2 7 0) 2)          ; MUL R6, #2
+    (cycle cpu)
+    (is (trapped-p cpu))))
+
+(test div-sets-nd-and-leaves-the-pair-when-it-cannot
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 0) #o777777 (reg cpu 1) #o777771     ; the pair -7
+          (reg cpu 2) #o777777 (reg cpu 4) #o777777)
+    (load-words cpu #o1000
+                (w #o25 0 2 7 0) 2                      ; DIV R0, #2: -3 remainder -1
+                (w #o25 2 2 7 3) 2                      ; IDIVU R2, #2: 377777 remainder 1
+                (w #o25 4 2 7 1) 2)                     ; IDIV R4, #2: 0 remainder -1
+    (dotimes (i 3) (cycle cpu))
+    (is (= #o777775 (reg cpu 0)))
+    (is (= #o777777 (reg cpu 1)))
+    (is (= #o377777 (reg cpu 2)))
+    (is (= 1 (reg cpu 3)))
+    (is (= 0 (reg cpu 4)))
+    (is (= #o777777 (reg cpu 5)))
+    (is (= 0 (flag cpu +st-nd+))))
+  (loop for (high low word divisor) in `((5 6 ,(w #o25 0 2 7 0) 0)             ; DIV by zero
+                                          (1 0 ,(w #o25 0 2 7 0) 1)             ; DIV: 2^18 does not fit
+                                          (#o400000 0 ,(w #o25 0 2 7 1) #o777777)) ; IDIV -400000 / -1
+        do (let ((cpu (fresh-cpu)))
+             (setf (reg cpu 0) high (reg cpu 1) low)
+             (load-words cpu #o1000 word divisor)
+             (cycle cpu)
+             (is (= 1 (flag cpu +st-nd+)) "~O / ~O" high divisor)
+             (is (= high (reg cpu 0)))
+             (is (= low (reg cpu 1))))))
+
+(test the-boolean-group-complements-the-operand-side
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 1) #o777 (reg cpu 2) #o123 (reg cpu 3) 0)
+    (load-words cpu #o1000
+                (w #o26 1 2 7 4) 7                      ; ANDCM R1, #7
+                (w #o26 2 2 7 6) 0                      ; SETCM R2, #0
+                (w #o26 3 2 7 3) 0)                     ; EQV R3, #0
+    (dotimes (i 3) (cycle cpu))
+    (is (= #o770 (reg cpu 1)))
+    (is (= #o777777 (reg cpu 2)))
+    (is (= #o777777 (reg cpu 3)))))
+
+(test shifts-take-a-signed-count-and-ash-keeps-the-sign
+  (loop for (before word count after) in
+        `((1        ,(w #o27 1 2 7 0) 3        #o10)        ; LSH left 3
+          (#o400000 ,(w #o27 1 2 7 0) #o777775 #o040000)    ; LSH right 3: zeros
+          (#o400000 ,(w #o27 1 2 7 0) #o777756 0)           ; LSH right 18: all gone
+          (#o400000 ,(w #o27 1 2 7 1) #o777775 #o740000)    ; ASH right 3: sign fill
+          (#o400000 ,(w #o27 1 2 7 1) #o777756 #o777777)    ; ASH right 18: all sign
+          (#o400001 ,(w #o27 1 2 7 1) 1        #o400002)    ; ASH left keeps the sign
+          (#o200000 ,(w #o27 1 2 7 1) 1        0)           ; ASH left loses the bit, no flag
+          (1        ,(w #o27 1 2 7 2) #o25     #o10)        ; ROT by 21. is ROT by 3
+          (1        ,(w #o27 1 2 7 2) #o777777 #o400000))   ; ROT right 1
+        do (let ((cpu (fresh-cpu)))
+             (setf (reg cpu 1) before)
+             (load-words cpu #o1000 word count)
+             (cycle cpu)
+             (is (= after (reg cpu 1)) "~O by ~O" before count)
+             (is (= (dpb 7 +st-pri+ 0) (st cpu))))))
+
+(test pair-shifts-move-36-bits-and-trap-on-r6
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 0) 0 (reg cpu 1) #o400000
+          (reg cpu 2) 0 (reg cpu 3) 1
+          (reg cpu 4) #o400000 (reg cpu 5) 0)
+    (load-words cpu #o1000
+                (w #o27 0 2 7 3) 1                      ; LSHC R0, #1: R1's top bit into R0
+                (w #o27 2 2 7 5) #o777777               ; ROTC R2, #-1: R3's low bit to the top of R2
+                (w #o27 4 2 7 4) #o777735)              ; ASHC R4, #-35: a negative pair, all sign
+    (dotimes (i 3) (cycle cpu))
+    (is (= 1 (reg cpu 0)))
+    (is (= 0 (reg cpu 1)))
+    (is (= #o400000 (reg cpu 2)))
+    (is (= 0 (reg cpu 3)))
+    (is (= #o777777 (reg cpu 4)))
+    (is (= #o777777 (reg cpu 5))))
+  (let ((cpu (fresh-cpu)))
+    (load-words cpu #o1000
+                (w #o27 6 2 7 0) 1                      ; LSH R6, #1: legal
+                (w #o27 6 2 7 3) 1)                     ; LSHC R6, #1: no R7
+    (dotimes (i 2) (cycle cpu))
+    (is (trapped-p cpu))))

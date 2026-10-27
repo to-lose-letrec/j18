@@ -31,7 +31,7 @@ Generated from isa/table.lisp by `write-mnemonic-table`; do not edit. A cell rea
 | 12 | register | LDB / LDBI | LDB8 / LDB8I | LDBS / LDBSI | LDB8S / LDB8SI | LDBN / LDBNI | LDB8N / LDB8NI | LDBSN / LDBSNI | LDB8SN / LDB8SNI |
 | 13 | register | STB | STB8 |  |  |  |  |  |  |
 | 14 | pair | EXT / EXTI | EXTS / EXTSI | EXTN / EXTNI | EXTSN / EXTSNI |  |  |  |  |
-| 24 | pair | MUL / MULI | IMUL / IMULI | MULU / MULUI |  |  |  |  |  |
+| 24 | register | MUL / MULI | IMUL / IMULI | MULU / MULUI |  |  |  |  |  |
 | 25 | pair | DIV / DIVI | IDIV / IDIVI | DIVU / DIVUI | IDIVU / IDIVUI |  |  |  |  |
 | 26 | register | AND / ANDI | IOR / IORI | XOR / XORI | EQV / EQVI | ANDCM / ANDCMI | ORCM / ORCMI | SETCM / SETCMI |  |
 | 27 | register | LSH / LSHI | ASH / ASHI | ROT / ROTI | LSHC / LSHCI | ASHC / ASHCI | ROTC / ROTCI |  |  |
