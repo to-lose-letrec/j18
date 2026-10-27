@@ -91,6 +91,21 @@ of name to value; \".\" may be bound too."
         (format nil "~6,'0O" (first words))
         words)))
 
+;;; The hand-assembled hello, the assembler's oracle: these words were
+;;; packed by hand and ran before the assembler existed.
+
+(defparameter +hello+
+  (append
+   (list (w #o10 1 2 7 0) #o30                ;  0 MOVE R1, #STR      byte index of STR, 14 * 2
+         (w #o12 0 2 1 0)                     ;  2 LOOP: LDB R0, (R1)+
+         (w #o07 0 3 7 1) #o13                ;  3 JUMPE R0, @#DONE
+         (w #o32 7 3 7 2) #o10060             ;  5 POLL: SKIPL @#UXCSR  transmitter ready?
+         (imm12 #o03 -3)                      ;  7 JRST POLL
+         (w #o11 0 3 7 0) #o10061             ; 10 MOVEM R0, @#UXBUF
+         (imm12 #o03 #o-11)                   ; 12 JRST LOOP
+         (halt 0))                            ; 13 DONE: HALT 0
+   (string-words (format nil "Hello, world!~%"))))   ; 14 STR
+
 (defparameter +hello-source+
   "UXCSR=10060
 UXBUF=10061

@@ -530,3 +530,21 @@ expressions are already defined take their values now, so that .= and
                      (let ((text (make-string (file-length in))))
                        (subseq text 0 (read-sequence text in))))
                    :strict strict :file (namestring path)))
+
+;;; Output.
+
+(defun write-image (assembly path)
+  "The assembled words in the dense layout, to PATH. The image begins at
+the assembly's origin; the loader is told where."
+  (with-open-file (out path :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
+    (write-sequence (pack-words (assembly-words assembly)) out))
+  (assembly-origin assembly))
+
+(defun write-listing (assembly &optional (stream *standard-output*))
+  "Address, words and source for every statement, then the errors."
+  (dolist (stmt (assembly-statements assembly))
+    (if (stmt-words stmt)
+        (format stream "~6,'0O  ~{~6,'0O~^ ~}~32T~A~%" (stmt-address stmt) (stmt-words stmt) (stmt-source stmt))
+        (format stream "~32T~A~%" (stmt-source stmt))))
+  (dolist (error (assembly-errors assembly))
+    (format stream "~A~%" error)))

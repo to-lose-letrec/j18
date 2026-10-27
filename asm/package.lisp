@@ -18,4 +18,4 @@
            #:assembly #:assembly-origin #:assembly-words #:assembly-symbols #:assembly-statements
            #:assembly-errors #:assembly-error-strings #:assembly-strict
            #:stmt #:stmt-line #:stmt-source #:stmt-address #:stmt-size #:stmt-words #:stmt-kind
-           #:assemble-string #:assemble-file))
+           #:assemble-string #:assemble-file #:write-image #:write-listing))

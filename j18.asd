@@ -43,6 +43,7 @@
 (asdf:defsystem #:j18/tests
   :depends-on (#:j18 #:fiveam)
   :components ((:file "tests/package")
+               (:file "tests/words")
                (:file "tests/isa-tests")
                (:file "tests/asm-tests")
                (:file "tests/emu-tests"))
