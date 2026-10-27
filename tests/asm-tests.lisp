@@ -23,3 +23,13 @@ next line carries its line and column."
   (is (= 17 (token-value (first (tokenize "17.")))))
   (is (= 19 (token-value (first (tokenize "19.")))))
   (signals error (tokenize "19")))
+
+(test strings-take-either-delimiter
+  "A string sits between a pair of \" or a pair of |, each literal inside
+the other, with backslash escapes; a newline inside is an error."
+  (let ((tokens (tokenize "\"say \\\"hi\\\"\\n\" |a \"quoted\" word| \"\\101\\7\"")))
+    (is (equal '(:string :string :string) (mapcar #'token-type tokens)))
+    (is (equal (format nil "say \"hi\"~%") (token-value (first tokens))))
+    (is (equal "a \"quoted\" word" (token-value (second tokens))))
+    (is (equal '(65 7) (map 'list #'char-code (token-value (third tokens)))))
+    (signals error (tokenize (format nil "\"open~%")))))

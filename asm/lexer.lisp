@@ -5,9 +5,11 @@
 ;;;; dispatcher on the peeked character, a reader per class, and a token
 ;;;; that knows where it came from.
 ;;;;
-;;;; Open, pending the dialect decision: string and character constants
-;;;; and ^D/^O radix control. Both are rejected here as unexpected
-;;;; characters.
+;;;; Dialect, settled 2026-10-27: ; opens a comment, digits are octal
+;;;; unless dotted, pseudo-ops carry MACRO-11's dot names, and a string
+;;;; is delimited by a pair of " or a pair of |. There is no ^D or ^O
+;;;; and no separate character constant: a one-character string is a
+;;;; value in an expression, by the parser's rule.
 
 (in-package #:j18/asm)
 
@@ -86,6 +88,8 @@ token; a comment runs from ; to the end of the line and vanishes."
 
       ((identifier-start-char-p peeked) (read-identifier lexer stream))
 
+      ((find peeked "\"|") (read-string lexer stream))
+
       (t (read-punctuation lexer stream)))))
 
 (defun read-number (lexer stream)
@@ -119,6 +123,42 @@ are mnemonics, directives or registers is the parser's business."
                       do (write-char (read-char stream) out)))))
     (advance lexer (length name))
     (tok lexer :identifier name start)))
+
+(defun read-string (lexer stream)
+  "The text between a pair of \" or a pair of |, each literal inside the
+other, with backslash escapes: \\n, \\t, \\\\, the delimiter, and \\nnn
+octal up to \\777. A newline inside is an error."
+  (let* ((start (lexer-column lexer))
+         (delimiter (read-char stream))
+         (text (with-output-to-string (out)
+                 (advance lexer 1)
+                 (loop
+                   (let ((char (read-char stream nil)))
+                     (advance lexer 1)
+                     (cond ((or (null char) (char= char #\Newline))
+                            (lex-error lexer "Unterminated string"))
+                           ((char= char delimiter) (return))
+                           ((char= char #\\) (write-char (read-escape lexer stream) out))
+                           (t (write-char char out))))))))
+    (tok lexer :string text start)))
+
+(defun read-escape (lexer stream)
+  (let ((char (read-char stream nil)))
+    (advance lexer 1)
+    (case char
+      (#\n #\Newline)
+      (#\t #\Tab)
+      ((#\\ #\" #\|) char)
+      ((#\0 #\1 #\2 #\3 #\4 #\5 #\6 #\7)
+       (let ((code (digit-char-p char 8)))
+         (loop for i below 2
+               for next = (peek-char nil stream nil)
+               while (and next (digit-char-p next 8))
+               do (read-char stream)
+                  (advance lexer 1)
+                  (setf code (+ (* code 8) (digit-char-p next 8))))
+         (code-char code)))
+      (t (lex-error lexer "Unknown escape \\~A" char)))))
 
 (defun read-punctuation (lexer stream)
   (let* ((char (read-char stream))
