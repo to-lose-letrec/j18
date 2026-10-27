@@ -55,3 +55,18 @@
                                 (or (not spelled) (eql aux aux*))
                                 (= opcode (instruction-opcode entry)))
                            "~A" spelling))))))))
+
+;;; The dense layout.
+
+(test dense-packing-puts-the-first-words-ninth-bits-at-the-top
+  ;; 400000 has bit 17; 000400 has bit 8; 123456 is 123 and 456, whose
+  ;; right half has bit 8 and the octet 056.
+  (is (equalp #(0 0 0 0 #o123 #o056 0 0 #b10010100)
+              (pack-words '(#o400000 #o000400 #o123456 0)))))
+
+(test dense-packing-round-trips-with-a-short-final-group
+  (let* ((words '(#o777777 #o400001 #o000400 #o377377 #o123456 #o654321 #o000001))
+         (octets (pack-words words))
+         (back (unpack-octets octets)))
+    (is (= 18 (length octets)))
+    (is (equalp (coerce (append words '(0)) 'vector) back))))

@@ -11,7 +11,8 @@
                (:file "isa/bits")
                (:file "isa/fields")
                (:file "isa/table")
-               (:file "isa/format")))
+               (:file "isa/format")
+               (:file "isa/dense")))
 
 (asdf:defsystem #:j18/asm
   :description "Cross-assembler over the ISA table."

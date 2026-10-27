@@ -93,3 +93,10 @@ PXCT'd: the instruction is the kernel's own."
 PC-relative operand measured from (pc cpu) afterwards is measured from the
 next instruction, as the conventions require."
   (fetch cpu))
+
+(defun load-image (cpu octets &key (address 0))
+  "Unpack a dense image into physical memory from ADDRESS; returns the
+number of words placed, padding included."
+  (let ((words (unpack-octets octets)))
+    (replace (memory cpu) words :start1 address)
+    (length words)))

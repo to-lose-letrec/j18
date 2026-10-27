@@ -11,4 +11,6 @@
            #:instruction-immediate #:instruction-suffix
            #:compose-mnemonic #:parse-mnemonic #:word-mnemonic #:write-mnemonic-table #:+condition-letters+ #:+rejected-spellings+
            #:opcode-format #:instruction-length #:signed #:condition-holds-p
-           #:& #:ior #:xor #:define-constant))
+           #:& #:ior #:xor #:define-constant
+           ;; dense
+           #:pack-words #:unpack-octets))

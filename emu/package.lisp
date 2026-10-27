@@ -9,7 +9,7 @@
            #:+st-c+ #:+st-v+ #:+st-nd+ #:+st-t+ #:+st-u+ #:+st-pri+
            ;; memory
            #:machine-trap #:trap-kind #:trap-address #:trap
-           #:reg #:translate #:read-word #:write-word #:fetch #:fetch-extension
+           #:reg #:translate #:read-word #:write-word #:fetch #:fetch-extension #:load-image
            ;; operands
            #:operand #:operand-kind #:operand-address #:operand-value
            #:evaluate-operand
