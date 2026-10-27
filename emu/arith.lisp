@@ -1,4 +1,5 @@
-;;;; emu/arith.lisp -- arithmetic: opcodes 20-27.
+;;;; emu/arith.lisp -- arithmetic: opcodes 20-27, and their memory twins
+;;;; 50-52, which share the arithmetic and differ only in the destination.
 ;;;; Source of truth: doc/instruction-set.md "Arithmetic" and the flag
 ;;;; rules under "Conventions".
 
@@ -30,16 +31,21 @@ never cleared, when the signed view EXACT does not fit WIDTH bits."
 ;;; or clears it. V sets on signed overflow and stays set. R is read after
 ;;; the operand is formed, so ADD R1, (R1)+ adds to the stepped R1, as the
 ;;; PDP-11 does. The skip tests the 18-bit result as a signed number.
+(defun add-words (cpu a b subtract carry)
+  "A plus or minus B and CARRY, flags written as ADD and SUB write them;
+the 18-bit result."
+  (let* ((sign (if subtract -1 1))
+         (raw (+ a (* sign (+ b carry))))                      ; unsigned view: C
+         (exact (+ (signed a) (* sign (+ (signed b) carry)))))  ; signed view: V
+    (write-arithmetic-flags cpu raw exact 18)
+    (& raw +word-mask+)))
+
 (defun add-or-subtract (cpu word)
   (let* ((n (ldb +reg-field+ word))
          (opcode (ldb +opcode-field+ word))
          (op (operand-value (evaluate-operand cpu word :word)))
-         (sign (if (logbitp 0 opcode) -1 1))
          (carry (if (logbitp 1 opcode) (ldb +st-c+ (st cpu)) 0))
-         (raw (+ (reg cpu n) (* sign (+ op carry))))                     ; unsigned view: C
-         (exact (+ (signed (reg cpu n)) (* sign (+ (signed op) carry))))  ; signed view: V
-         (result (& raw +word-mask+)))
-    (write-arithmetic-flags cpu raw exact 18)
+         (result (add-words cpu (reg cpu n) op (logbitp 0 opcode) carry)))
     (setf (reg cpu n) result)
     (if (condition-holds-p (ldb +aux-field+ word) (signed result)) :skip :next)))
 
@@ -86,21 +92,25 @@ never cleared, when the signed view EXACT does not fit WIDTH bits."
                 (setf (ldb +st-nd+ (st cpu)) 1)))))
     :next))
 
-;;; 26 Boolean R, op: the complement is always on the operand side.
+;;; The Boolean table, shared by 26 and 52: f(A, B) with the complement
+;;; always on B, the side that is not the destination. For 26 B is the
+;;; operand (the CM forms); for 52 B is the register (the CA forms).
+(defun boolean-combine (aux a b)
+  (& (ecase aux
+       (0 (logand a b))      ; AND    ANDM
+       (1 (logior a b))      ; IOR    IORM
+       (2 (logxor a b))      ; XOR    XORM
+       (3 (logeqv a b))      ; EQV    EQVM
+       (4 (logandc2 a b))    ; ANDCM  ANDCAM: C's &= ~m
+       (5 (logorc2 a b))     ; ORCM   ORCAM
+       (6 (lognot b)))       ; SETCM  SETCAM
+     +word-mask+))
+
+;;; 26 Boolean R, op: R <- f(R, op).
 (define-executor #o26 (cpu word entry)
   (let* ((n (ldb +reg-field+ word))
-         (op (operand-value (evaluate-operand cpu word :word)))
-         (r (reg cpu n)))
-    (setf (reg cpu n)
-          (& (ecase (ldb +aux-field+ word)
-               (0 (logand r op))      ; AND
-               (1 (logior r op))      ; IOR
-               (2 (logxor r op))      ; XOR
-               (3 (logeqv r op))      ; EQV
-               (4 (logandc2 r op))    ; ANDCM: C's &= ~m
-               (5 (logorc2 r op))     ; ORCM
-               (6 (lognot op)))       ; SETCM
-             +word-mask+))
+         (op (operand-value (evaluate-operand cpu word :word))))
+    (setf (reg cpu n) (boolean-combine (ldb +aux-field+ word) (reg cpu n) op))
     :next))
 
 ;;; 27 Shifts R, op: the count is the operand as a signed number, left
@@ -129,4 +139,27 @@ never cleared, when the signed view EXACT does not fit WIDTH bits."
       (if (< aux 3)
           (setf (reg cpu n) (shift (reg cpu n) count 18 kind))
           (setf (pair cpu n) (shift (pair cpu n) count 36 kind))))
+    :next))
+
+;;; 50 ADDM, 51 SUBM: memory <- memory +/- R, R unchanged, flags as ADD
+;;; and SUB write them, skip on the new memory value. SUBM is memory
+;;; minus R, the sane meaning, not the PDP-10's. An immediate traps in
+;;; the operand's writer.
+(defun add-or-subtract-to-memory (cpu word)
+  (let* ((n (ldb +reg-field+ word))
+         (operand (evaluate-operand cpu word :word))
+         (result (add-words cpu (operand-value operand) (reg cpu n)
+                            (logbitp 0 (ldb +opcode-field+ word)) 0)))
+    (setf (operand-value operand) result)
+    (if (condition-holds-p (ldb +aux-field+ word) (signed result)) :skip :next)))
+
+(define-executor #o50 (cpu word entry) (add-or-subtract-to-memory cpu word))
+(define-executor #o51 (cpu word entry) (add-or-subtract-to-memory cpu word))
+
+;;; 52 Boolean to memory: memory <- f(memory, R). No flags, no skip.
+(define-executor #o52 (cpu word entry)
+  (let* ((n (ldb +reg-field+ word))
+         (operand (evaluate-operand cpu word :word)))
+    (setf (operand-value operand)
+          (boolean-combine (ldb +aux-field+ word) (operand-value operand) (reg cpu n)))
     :next))

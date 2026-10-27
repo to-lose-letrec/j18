@@ -887,3 +887,82 @@ PC-relative operand measures from its own next word."
              (cycle cpu)
              (is (= 1 (flag cpu +st-nd+)) "~O,~O" high low)
              (is (equal (list high low) (pair-of cpu 0))))))
+
+;;; Memory twins, opcodes 50-52, and test-and-modify, 60-62.
+
+(test addm-and-subm-write-memory-and-leave-r
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 1) 1 (reg cpu 2) 3 (reg cpu 4) #o10
+          (aref (memory cpu) #o2000) #o777777 (aref (memory cpu) #o2001) 5)
+    (load-words cpu #o1000
+                (w #o50 1 3 7 1) #o2000                 ; ADDME R1, @#2000: 777777 + 1 = 0, C, skip
+                (w #o10 3 2 7 0) 1                      ; MOVE R3, #1, skipped
+                (w #o51 2 3 7 0) #o2001                 ; SUBM R2, @#2001: 5 - 3, memory minus R
+                (w #o50 1 0 4 0))                       ; ADDM R1, R4: into the second register
+    (cycle cpu)
+    (is (= 0 (aref (memory cpu) #o2000)))
+    (is (= 1 (flag cpu +st-c+)))
+    (is (= 1 (reg cpu 1)))
+    (dotimes (i 2) (cycle cpu))
+    (is (= 0 (reg cpu 3)))
+    (is (= 2 (aref (memory cpu) #o2001)))
+    (is (= 0 (flag cpu +st-c+)))
+    (is (= 3 (reg cpu 2)))
+    (cycle cpu)
+    (is (= #o11 (reg cpu 4)))
+    (is (= 1 (reg cpu 1))))
+  (let ((cpu (fresh-cpu)))                              ; no store to an immediate
+    (setf (reg cpu 1) 1)
+    (load-words cpu #o1000 (w #o50 1 2 7 0) 5)          ; ADDM R1, #5
+    (cycle cpu)
+    (is (trapped-p cpu))
+    (is (= 5 (aref (memory cpu) #o1001)))))
+
+(test boolean-to-memory-complements-the-register-side
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 1) 7 (reg cpu 2) #o123 (reg cpu 3) 1 (reg cpu 4) 2
+          (aref (memory cpu) #o2000) #o777)
+    (load-words cpu #o1000
+                (w #o52 1 3 7 4) #o2000                 ; ANDCAM R1, @#2000: clear R1's bits
+                (w #o52 2 3 7 6) #o2001                 ; SETCAM R2, @#2001: the complement of R2
+                (w #o52 3 0 4 1))                       ; IORM R3, R4: set bits in the second register
+    (dotimes (i 3) (cycle cpu))
+    (is (= #o770 (aref (memory cpu) #o2000)))
+    (is (= #o777654 (aref (memory cpu) #o2001)))
+    (is (= 3 (reg cpu 4)))
+    (is (= 1 (reg cpu 3)))))
+
+(test test-and-modify-skips-on-the-old-bits-then-modifies
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 1) #o12)
+    (load-words cpu #o1000
+                (w #o60 1 2 7 5) 2                      ; TRZN R1, 2: set, so skip; clears it
+                (w #o10 2 2 7 0) 1                      ; MOVE R2, #1, skipped
+                (w #o61 1 2 7 5) 2                      ; TRON R1, 2: clear, no skip; sets it
+                (w #o10 3 2 7 0) 1                      ; MOVE R3, #1
+                (w #o62 1 2 7 1) 2                      ; TRCE R1, 2: set, no skip; clears it
+                (w #o10 4 2 7 0) 1                      ; MOVE R4, #1
+                (w #o60 1 2 7 1) 2                      ; TRZE R1, 2: clear, skip: the semaphore
+                (w #o10 5 2 7 0) 1)                     ; MOVE R5, #1, skipped
+    (cycle cpu)
+    (is (= #o10 (reg cpu 1)))
+    (dotimes (i 2) (cycle cpu))
+    (is (= 0 (reg cpu 2)))
+    (is (= #o12 (reg cpu 1)))
+    (dotimes (i 2) (cycle cpu))
+    (is (= 1 (reg cpu 3)))
+    (is (= #o10 (reg cpu 1)))
+    (dotimes (i 2) (cycle cpu))
+    (is (= 1 (reg cpu 4)))
+    (is (= 0 (reg cpu 5)))
+    (is (= #o10 (reg cpu 1)))))
+
+(test the-executor-table-agrees-with-the-isa-table
+  "Every assigned opcode runs; every unassigned one, and 00, traps by
+having no executor. The two tables are maintained by hand and this is
+what keeps them one table."
+  (dotimes (opcode 64)
+    (let ((entry (instruction opcode))
+          (executor (aref *executors* opcode)))
+      (is (eq (and entry (/= opcode 0) t) (and executor t))
+          "opcode ~2,'0O: entry ~A, executor ~A" opcode (and entry t) (and executor t)))))

@@ -1,4 +1,5 @@
-;;;; emu/skip.lisp -- test, skip and jump: opcodes 30-37.
+;;;; emu/skip.lisp -- test, skip and jump: opcodes 30-37, and test-and-modify
+;;;; 60-62, TDN's family with a store.
 ;;;; Source of truth: doc/instruction-set.md "Test, skip and jump".
 ;;;; Nothing in this class short-circuits its operand: CAM never and SKIP
 ;;;; with reg 7 still read the word, which matters on the I/O page.
@@ -26,13 +27,29 @@
 (define-executor #o30 (cpu word entry) (compare cpu word nil))
 (define-executor #o31 (cpu word entry) (compare cpu word t))
 
-;;; 33 TDN R, op: the condition on R AND op, nothing stored. E and N are
-;;; the useful ones; the other six test the AND as a signed word.
-(define-executor #o33 (cpu word entry)
-  (let ((op (operand-value (evaluate-operand cpu word :word))))
-    (if (condition-holds-p (ldb +aux-field+ word)
-                           (signed (logand (reg cpu (ldb +reg-field+ word)) op)))
-        :skip :next)))
+;;; 33 TDN and 60 TDZ, 61 TDO, 62 TDC: the bits of R selected by op are
+;;; tested as they were, then left alone, cleared, set or complemented.
+;;; The skip is on the old selected bits, so TRZN clears a flag and skips
+;;; if it was set, and TRON claims one and skips if it was already taken.
+;;; E and N are the useful conditions; the other six read the selected
+;;; bits as a signed word.
+(defun test-bits (cpu word modify)
+  (let* ((n (ldb +reg-field+ word))
+         (op (operand-value (evaluate-operand cpu word :word)))
+         (r (reg cpu n))
+         (selected (logand r op)))
+    (setf (reg cpu n)
+          (ecase modify
+            (:leave r)
+            (:clear (logandc2 r op))
+            (:set (logior r op))
+            (:complement (logxor r op))))
+    (if (condition-holds-p (ldb +aux-field+ word) (signed selected)) :skip :next)))
+
+(define-executor #o33 (cpu word entry) (test-bits cpu word :leave))
+(define-executor #o60 (cpu word entry) (test-bits cpu word :clear))
+(define-executor #o61 (cpu word entry) (test-bits cpu word :set))
+(define-executor #o62 (cpu word entry) (test-bits cpu word :complement))
 
 ;;; 34 AOS, 35 SOS: the operand stepped in place, R loaded with the new
 ;;; value unless reg is 7, skip on it. The opcode's low bit is the
