@@ -42,3 +42,35 @@ character, and the parser splits the range."
                  :identifier :comma :identifier :rbrace)
                (mapcar #'token-type tokens)))
     (is (equal "R0..R6" (token-value (fifth tokens))))))
+
+;;; Expressions.
+
+(defun evaluate-string (source &optional bindings)
+  "Parse SOURCE as one expression and evaluate it with BINDINGS, an alist
+of name to value; \".\" may be bound too."
+  (evaluate-expression (parse-expression (make-parser (tokenize source)))
+                       (lambda (name token)
+                         (declare (ignore token))
+                         (or (cdr (assoc name bindings :test #'string-equal))
+                             (error "undefined ~A" name)))))
+
+(test expressions-bind-multiply-tighter-than-add-and-evaluate
+  (is (= 7 (evaluate-string "1+2*3")))
+  (is (= 9 (evaluate-string "(1+2)*3")))
+  (is (= 2 (evaluate-string "-3+5")))
+  (is (= 8 (evaluate-string "17./2")))
+  (is (= #o13 (evaluate-string "7&3!10")))                  ; (7&3)!10
+  (is (= #o102 (evaluate-string "\"A\"+1")))                 ; a one-character string is its code
+  (is (= #o102 (evaluate-string ".+2" '(("." . #o100)))))
+  (is (= #o30 (evaluate-string "str*2" '(("STR" . #o14))))))
+
+(test a-malformed-expression-says-where-and-what
+  (flet ((failure (source)
+           (handler-case (progn (parse-expression (make-parser (tokenize source))) nil)
+             (assembly-error (e) e))))
+    (let ((e (failure "1+")))
+      (is (typep e 'syntax-error))
+      (is (= 1 (error-line e)))
+      (is (equal "an operand" (error-expected e))))
+    (is (typep (failure "(1+2") 'syntax-error))
+    (is (typep (failure "\"AB\"") 'semantic-error))))

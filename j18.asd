@@ -18,7 +18,9 @@
   :description "Cross-assembler over the ISA table."
   :depends-on (#:j18/isa)
   :components ((:file "asm/package")
-               (:file "asm/lexer")))
+               (:file "asm/lexer")
+               (:file "asm/parser")
+               (:file "asm/expression")))
 
 (asdf:defsystem #:j18/emu
   :description "Reference emulator."
