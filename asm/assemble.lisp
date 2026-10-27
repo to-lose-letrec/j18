@@ -304,6 +304,8 @@ the error names the non-I form."
 
 ;;; Pass one: a line to a statement.
 
+(defvar *assembly* nil "The assembly being built, for the bare-line guard.")
+
 (defun pseudo-op-p (token)
   (and (eq (token-type token) :identifier)
        (member (fold (token-value token)) +pseudo-ops+ :test #'string=)))
@@ -352,10 +354,27 @@ consuming the newline."
                (stmt-size stmt) (case (instruction-format (insn-entry insn))
                                   (:operand (if (operand-extension-p (insn-operand insn)) 2 1))
                                   (t 1)))))
-      ((eq (token-type token) :identifier)
+      ;; A bare line is a row of cells, MIDAS's rule: expressions separated
+      ;; by whitespace or commas, each assembling a word, so a thread reads
+      ;; one cell per line or several across. An operator always joins, so
+      ;; XLIT -5 is one expression; write XLIT, -5 for two cells. The guard
+      ;; keeps a mistyped mnemonic a mnemonic error: an unknown name
+      ;; followed by a register, # or @ was meant as one.
+      ((and (eq (token-type token) :identifier)
+            (not (lookup (assembly-symbols *assembly*) (token-value token)))
+            (let ((next (peek-token parser 1)))
+              (and next (or (register-token-p next)
+                            (member (token-type next) '(:immediate :deferred))))))
        (signal-syntax-error token (format nil "~A is not a mnemonic or directive" (token-value token))))
+      ((member (token-type token) '(:identifier :number :string :lparen :lbracket :minus :plus))
+       (let ((cells (loop collect (parse-expression parser)
+                          do (accept parser :comma)
+                          until (member (peek-type parser) '(:newline nil)))))
+         (setf (stmt-kind stmt) :data
+               (getf (stmt-data stmt) :op) (list ".WORD" cells)
+               (stmt-size stmt) (length cells))))
       (t (signal-syntax-error token (format nil "unexpected ~A" (describe-type (token-type token)))
-                              "a label, a mnemonic or a directive"))))
+                              "a label, a mnemonic, a directive or a cell"))))
   (require-ahead parser '(:newline nil) "end of line")
   stmt)
 
@@ -392,7 +411,8 @@ and .BLKW may use them."
   (let ((parser (make-parser tokens))
         (address 0)
         (statements '())
-        (spliced nil))
+        (spliced nil)
+        (*assembly* assembly))
     (loop while (peek-token parser)
           do (let* ((first (peek-token parser))
                     (end (line-end parser))

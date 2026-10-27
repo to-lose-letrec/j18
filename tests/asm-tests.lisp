@@ -245,3 +245,14 @@ STR:    .ASCIZ  \"Hello, world!\\n\"
                 (with-output-to-string (s) (write-listing assembly s)))))
   (let ((assembly (assemble-string (format nil ".=2000~%.WORD 1~%.END~%"))))
     (is (= #o2000 (assembly-entry assembly)))))                      ; bare .END: the origin
+
+(test a-bare-line-is-a-row-of-cells
+  "MIDAS's rule: expressions alone on a line assemble as words, one or
+several, separated by whitespace or commas. An operator always joins."
+  (is (equal '(1 2 3) (words-of (format nil "A=1~%B=2~%C=3~%A B C"))))
+  (is (equal '(1 #o177) (words-of (format nil "A=1~%A 177"))))
+  (is (equal '(1 #o777773) (words-of (format nil "A=1~%A, -5"))))
+  (is (equal '(#o777774) (words-of (format nil "A=1~%A -5"))))                    ; one expression
+  (is (equal '(2 1 0) (words-of (format nil "A=1~%B=2~%L: B~%A, L"))))           ; L labels the first cell, at 0
+  (is (search "not a mnemonic" (first (words-of "MOVME R1, 5"))))
+  (is (search "not a mnemonic" (first (words-of "MOVIE R1, #5")))))
