@@ -13,7 +13,8 @@
 ;;; The result.
 
 (defstruct assembly
-  (origin 0) (words #()) (symbols (make-symbol-table)) (statements '()) (errors '()) strict)
+  (origin 0) (words #()) (symbols (make-symbol-table)) (statements '()) (errors '()) strict
+  (macros (make-hash-table :test 'equal)) (expansions 0))
 
 (defun assembly-error-strings (assembly)
   (mapcar #'princ-to-string (assembly-errors assembly)))
@@ -271,7 +272,8 @@ the error names the non-I form."
 
 ;;; Pseudo-ops.
 
-(defparameter +pseudo-ops+ '(".WORD" ".BYTE" ".BLKW" ".ASCII" ".ASCIZ" ".SIXBIT" ".STRICT"))
+(defparameter +pseudo-ops+ '(".WORD" ".BYTE" ".BLKW" ".ASCII" ".ASCIZ" ".SIXBIT" ".NAME" ".STRICT"
+                             ".DEFINE" ".TERMIN"))
 
 (defun parse-expression-list (parser)
   (loop collect (parse-expression parser)
@@ -287,11 +289,15 @@ the error names the non-I form."
                  (if (string= op ".WORD") (length items) (ceiling (length items) 2)))))
       ((string= op ".BLKW")
        (values (list op (parse-expression parser)) :evaluate))
-      ((member op '(".ASCII" ".ASCIZ" ".SIXBIT") :test #'string=)
-       (let ((text (token-value (expect parser :string "a string"))))
+      ((member op '(".ASCII" ".ASCIZ" ".SIXBIT" ".NAME") :test #'string=)
+       (let* ((string-token (expect parser :string "a string"))
+              (text (token-value string-token)))
+         (when (and (string= op ".NAME") (> (length text) 6))
+           (signal-semantic-error string-token "a name is at most six characters; ~S is ~D" text (length text)))
          (values (list op text)
                  (cond ((string= op ".ASCII") (ceiling (length text) 2))
                        ((string= op ".ASCIZ") (ceiling (1+ (length text)) 2))
+                       ((string= op ".NAME") 2)
                        (t (ceiling (length text) 3))))))
       ((string= op ".STRICT") (values (list op) 0)))))
 
@@ -368,39 +374,65 @@ consuming the newline."
        (note-error ,assembly e))))
 
 (defun pass-one (assembly tokens lines)
-  "Statements with sizes, addresses and labels; assignments whose
-expressions are already defined take their values now, so that .= and
-.BLKW may use them."
+  "Statements with sizes, addresses and labels, read from the token
+stream a line at a time. A .DEFINE collects its body; a macro invocation
+is spliced into the stream and read like any other lines. Assignments
+whose expressions are already defined take their values now, so that .=
+and .BLKW may use them."
   (let ((parser (make-parser tokens))
         (address 0)
-        (statements '()))
-    (loop for line-number from 1
-          for source in lines
-          do (let ((stmt (make-stmt :line line-number :source source :address address)))
+        (statements '())
+        (spliced nil))
+    (loop while (peek-token parser)
+          do (let* ((first (peek-token parser))
+                    (end (line-end parser))
+                    (stmt (make-stmt :line (token-line first)
+                                     :source (if (token-origin first)
+                                                 (render-tokens (subseq (parser-tokens parser) (parser-index parser) end))
+                                                 (or (nth (1- (token-line first)) lines) ""))
+                                     :address address)))
                (with-line-errors (assembly stmt)
-                 (parse-statement parser stmt)
-                 (let ((label (getf (stmt-data stmt) :label)))
-                   (when label
-                     (when (assembly-strict assembly) (check-strict (token-value label) label))
-                     (define-symbol (assembly-symbols assembly) (token-value label) address label)))
-                 (case (stmt-kind stmt)
-                   (:strict (setf (assembly-strict assembly) t))
-                   (:origin (setf address (evaluate-expression (getf (stmt-data stmt) :expr)
-                                                               (environment assembly address))
-                                  (stmt-address stmt) address))
-                   (:assign (handler-case
-                                (define-assignment assembly stmt address)
-                              (semantic-error () nil)))                ; forward reference: pass two
-                   (:data (when (eq (stmt-size stmt) :evaluate)
-                            (setf (stmt-size stmt)
-                                  (evaluate-expression (second (getf (stmt-data stmt) :op))
-                                                       (environment assembly address)))))))
+                 (cond
+                   ((definition-line-p parser)
+                    (collect-definition assembly parser)
+                    (setf (stmt-kind stmt) :empty))
+                   ((invocation-line-p assembly parser)
+                    (let ((label (and (eq (peek-type parser 1) :colon) (consume-token parser))))
+                      (when label
+                        (consume-token parser)
+                        (when (assembly-strict assembly) (check-strict (token-value label) label))
+                        (define-symbol (assembly-symbols assembly) (token-value label) address label))
+                      (expand-invocation assembly parser)
+                      (setf (stmt-kind stmt) :empty spliced t)))
+                   (t
+                    (parse-statement parser stmt)
+                    (let ((label (getf (stmt-data stmt) :label)))
+                      (when label
+                        (when (assembly-strict assembly) (check-strict (token-value label) label))
+                        (define-symbol (assembly-symbols assembly) (token-value label) address label)))
+                    (case (stmt-kind stmt)
+                      (:strict (setf (assembly-strict assembly) t))
+                      (:origin (setf address (evaluate-expression (getf (stmt-data stmt) :expr)
+                                                                  (environment assembly address))
+                                     (stmt-address stmt) address))
+                      (:assign (handler-case
+                                   (define-assignment assembly stmt address)
+                                 (semantic-error () nil)))                ; forward reference: pass two
+                      (:data (when (eq (stmt-size stmt) :evaluate)
+                               (setf (stmt-size stmt)
+                                     (evaluate-expression (second (getf (stmt-data stmt) :op))
+                                                          (environment assembly address)))))))))
                (when (eq (stmt-size stmt) :evaluate) (setf (stmt-size stmt) 0))
                (incf address (stmt-size stmt))
                (push stmt statements)
-               ;; Resync: skip to the end of the line whatever happened.
-               (loop until (member (peek-type parser) '(:newline nil)) do (consume-token parser))
-               (accept parser :newline)))
+               ;; Resync: skip to the end of the line whatever happened,
+               ;; unless an expansion was just spliced in at the index, whose
+               ;; first line is the next thing to read.
+               (if spliced
+                   (setf spliced nil)
+                   (progn
+                     (loop until (member (peek-type parser) '(:newline nil)) do (consume-token parser))
+                     (accept parser :newline)))))
     (nreverse statements)))
 
 (defun define-assignment (assembly stmt address)
@@ -484,7 +516,9 @@ expressions are already defined take their values now, so that .= and
         ((string= op ".ASCIZ")
          (pack-bytes (append (map 'list #'char-code (first args)) '(0))))
         ((string= op ".SIXBIT")
-         (sixbit-words (first args)))))))
+         (sixbit-words (first args)))
+        ((string= op ".NAME")                                   ; exactly two words, space-padded
+         (sixbit-words (format nil "~6A" (first args))))))))
 
 (defun collect-words (assembly)
   "The image: from the lowest address to the highest, zero where nothing was placed."

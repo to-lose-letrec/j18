@@ -17,7 +17,8 @@
   (type   nil :type keyword)
   (value  nil)                          ; string for :identifier, integer for :number
   (line   1   :type integer)
-  (column 0   :type integer))
+  (column 0   :type integer)
+  (origin nil))                         ; nil from the source; a macro expansion's depth otherwise
 
 (defstruct (lexer (:constructor make-lexer (&key file)))
   (line   1   :type integer)

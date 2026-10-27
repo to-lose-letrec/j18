@@ -22,6 +22,7 @@
                (:file "asm/parser")
                (:file "asm/expression")
                (:file "asm/symbols")
+               (:file "asm/macro")
                (:file "asm/assemble")))
 
 (asdf:defsystem #:j18/emu

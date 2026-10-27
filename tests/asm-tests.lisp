@@ -204,3 +204,25 @@ STR:    .ASCIZ  \"Hello, world!\\n\"
   (is (equal '(#o700113) (words-of "PXCT 3, (R1)")))
   (is (search "0 is XCT" (first (words-of "PXCT 0, (R1)"))))
   (is (search "takes an address" (first (words-of "XCT R1")))))
+
+;;; Macros.
+
+(test macros-expand-with-positional-arguments-and-defaults
+  "FOURTH's header idiom: the link chain threads by reassigning LINK."
+  (is (equal '(0 #o446560 0 #o400000 #o636741 #o600000 3 #o576645 #o620000)
+             (words-of (format nil "LINK=0~%.DEFINE HEADER NAME, FLAGS=0~%        .WORD FLAGS!LINK~%LINK=.-1~%        .NAME NAME~%.TERMIN~%        HEADER \"DUP\"~%        HEADER \"SWAP\", 400000~%        HEADER \"OVER\"~%"))))
+  (is (search "at most six" (first (words-of ".NAME \"SEVENTH\"")))))
+
+(test string-arguments-pass-whole-and-a-label-names-the-first-word
+  (is (equal '(#o110151 0 0 #o050170 #o051000)
+             (words-of (format nil ".DEFINE MSG TEXT~%        .ASCIZ TEXT~%.TERMIN~%HELLO:  MSG \"Hi\"~%        .WORD HELLO~%        MSG |(x)|~%")))))
+
+(test dollar-labels-are-private-to-each-expansion
+  (let ((source (format nil ".DEFINE DELAY N~%        MOVEI R0, N~%LOOP$:  SOJG R0, LOOP$~%.TERMIN~%        DELAY 5~%        DELAY 6~%")))
+    (is (equal '(#o100270 5 #o370677 #o777776 #o100270 6 #o370677 #o777776) (words-of source)))
+    (is (search "LOOP$ is undefined" (first (words-of (concatenate 'string source (format nil "        JRST LOOP$~%"))))))))
+
+(test macros-nest-and-recursion-stops-at-the-cap
+  (is (equal '(#o11 #o12)
+             (words-of (format nil ".DEFINE INNER X~%        .WORD X~%.TERMIN~%.DEFINE OUTER X~%        INNER X+1~%        INNER X+2~%.TERMIN~%        OUTER 10~%"))))
+  (is (search "calling itself" (first (words-of (format nil ".DEFINE LOOPY~%        LOOPY~%.TERMIN~%        LOOPY~%"))))))
