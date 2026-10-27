@@ -1,0 +1,8 @@
+(defpackage #:j18/tests
+  (:use #:cl #:fiveam #:j18/isa #:j18/emu)
+  (:export #:all-tests))
+
+(in-package #:j18/tests)
+
+(def-suite all-tests
+  :description "Every J18 suite.")

@@ -1,0 +1,14 @@
+(defpackage #:j18/isa
+  (:use #:cl)
+  (:export #:word #:+word-bits+ #:+word-mask+ #:+memory-words+ #:word+
+           #:+opcode-field+ #:+reg-field+ #:+mode-field+ #:+idx-field+ #:+aux-field+
+           #:+mask-field+ #:+imm12-field+
+           #:+low-byte+ #:+high-byte+ #:+pair-high+ #:+pair-low+
+           #:+conditions+
+           #:instruction #:*instructions* #:define-instruction
+           #:instruction-opcode #:instruction-name #:instruction-format #:instruction-width
+           #:instruction-target #:instruction-reg #:instruction-aux #:instruction-names
+           #:instruction-immediate #:instruction-suffix
+           #:compose-mnemonic #:parse-mnemonic #:word-mnemonic #:write-mnemonic-table #:+condition-letters+ #:+rejected-spellings+
+           #:opcode-format #:instruction-length
+           #:& #:ior #:xor #:define-constant))

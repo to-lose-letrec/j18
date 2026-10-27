@@ -1,0 +1,35 @@
+;;;; j18.asd -- the J18 CPU: ISA table, assembler, emulator, tests.
+
+(asdf:defsystem #:j18
+  :description "The J18: an 18-bit CPU with 9-bit bytes."
+  :depends-on (#:j18/isa #:j18/asm #:j18/emu)
+  :in-order-to ((asdf:test-op (asdf:test-op #:j18/tests))))
+
+(asdf:defsystem #:j18/isa
+  :description "Field layout, condition table, opcode table, length function."
+  :components ((:file "isa/package")
+               (:file "isa/bits")
+               (:file "isa/fields")
+               (:file "isa/table")
+               (:file "isa/format")))
+
+(asdf:defsystem #:j18/asm
+  :description "Cross-assembler over the ISA table."
+  :depends-on (#:j18/isa)
+  :components ((:file "asm/package")))
+
+(asdf:defsystem #:j18/emu
+  :description "Reference emulator."
+  :depends-on (#:j18/isa)
+  :components ((:file "emu/package")
+               (:file "emu/cpu")
+               (:file "emu/memory")
+               (:file "emu/operand")))
+
+(asdf:defsystem #:j18/tests
+  :depends-on (#:j18 #:fiveam)
+  :components ((:file "tests/package")
+               (:file "tests/isa-tests")
+               (:file "tests/emu-tests"))
+  :perform (asdf:test-op (o c)
+             (uiop:symbol-call :fiveam :run! (uiop:find-symbol* :all-tests :j18/tests))))
