@@ -14,7 +14,8 @@
 
 (defstruct assembly
   (origin 0) (words #()) (symbols (make-symbol-table)) (statements '()) (errors '()) strict
-  (macros (make-hash-table :test 'equal)) (expansions 0))
+  (macros (make-hash-table :test 'equal)) (expansions 0)
+  (entry nil))                  ; from .END; the origin when nil
 
 (defun assembly-error-strings (assembly)
   (mapcar #'princ-to-string (assembly-errors assembly)))
@@ -273,7 +274,7 @@ the error names the non-I form."
 ;;; Pseudo-ops.
 
 (defparameter +pseudo-ops+ '(".WORD" ".BYTE" ".BLKW" ".ASCII" ".ASCIZ" ".SIXBIT" ".NAME" ".STRICT"
-                             ".DEFINE" ".TERMIN"))
+                             ".DEFINE" ".TERMIN" ".ORG" ".END"))
 
 (defun parse-expression-list (parser)
   (loop collect (parse-expression parser)
@@ -326,6 +327,15 @@ consuming the newline."
        (setf (stmt-kind stmt) (if (string= (token-value token) ".") :origin :assign)
              (getf (stmt-data stmt) :name) token
              (getf (stmt-data stmt) :expr) (parse-expression parser)))
+      ((directive-p token ".ORG")                          ; .ORG expr, the readable .=expr
+       (consume-token parser)
+       (setf (stmt-kind stmt) :origin
+             (getf (stmt-data stmt) :expr) (parse-expression parser)))
+      ((directive-p token ".END")                          ; .END [entry]: assembly stops here
+       (consume-token parser)
+       (setf (stmt-kind stmt) :end
+             (getf (stmt-data stmt) :expr) (unless (member (peek-type parser) '(:newline nil))
+                                             (parse-expression parser))))
       ((pseudo-op-p token)
        (consume-token parser)
        (multiple-value-bind (data size) (parse-pseudo-op parser token)
@@ -412,6 +422,7 @@ and .BLKW may use them."
                         (define-symbol (assembly-symbols assembly) (token-value label) address label)))
                     (case (stmt-kind stmt)
                       (:strict (setf (assembly-strict assembly) t))
+                      (:end (setf (parser-index parser) (length (parser-tokens parser))))   ; the rest is not read
                       (:origin (setf address (evaluate-expression (getf (stmt-data stmt) :expr)
                                                                   (environment assembly address))
                                      (stmt-address stmt) address))
@@ -447,6 +458,10 @@ and .BLKW may use them."
     (with-line-errors (assembly stmt)
       (case (stmt-kind stmt)
         (:assign (define-assignment assembly stmt (stmt-address stmt)))
+        (:end (when (getf (stmt-data stmt) :expr)
+                (setf (assembly-entry assembly)
+                      (evaluate-expression (getf (stmt-data stmt) :expr)
+                                           (environment assembly (stmt-address stmt))))))
         (:instruction (setf (stmt-words stmt) (emit-instruction assembly stmt)))
         (:data (setf (stmt-words stmt) (emit-data assembly stmt))))))
   (dolist (entry (undefined-symbols (assembly-symbols assembly)))
@@ -532,7 +547,9 @@ and .BLKW may use them."
                (words (make-array (- high low) :initial-element 0)))
           (loop for (address . ws) in placed
                 do (replace words ws :start1 (- address low)))
-          (setf (assembly-origin assembly) low (assembly-words assembly) words)))))
+          (setf (assembly-origin assembly) low (assembly-words assembly) words))))
+  (unless (assembly-entry assembly)
+    (setf (assembly-entry assembly) (assembly-origin assembly))))
 
 (defun assemble-string (source &key strict file)
   "Assemble SOURCE; the result's errors list is empty on success."
@@ -575,10 +592,13 @@ the assembly's origin; the loader is told where."
   (assembly-origin assembly))
 
 (defun write-listing (assembly &optional (stream *standard-output*))
-  "Address, words and source for every statement, then the errors."
+  "Address, words and source for every statement, then the origin and
+entry, enough to load and start the image by hand, then the errors."
   (dolist (stmt (assembly-statements assembly))
     (if (stmt-words stmt)
         (format stream "~6,'0O  ~{~6,'0O~^ ~}~32T~A~%" (stmt-address stmt) (stmt-words stmt) (stmt-source stmt))
         (format stream "~32T~A~%" (stmt-source stmt))))
+  (format stream "~%origin ~6,'0O  entry ~6,'0O  ~D words~%"
+          (assembly-origin assembly) (assembly-entry assembly) (length (assembly-words assembly)))
   (dolist (error (assembly-errors assembly))
     (format stream "~A~%" error)))

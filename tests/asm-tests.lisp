@@ -234,3 +234,14 @@ STR:    .ASCIZ  \"Hello, world!\\n\"
   (is (typep (handler-case (progn (parse-expression (make-parser (tokenize "[1+2)"))) nil)
                (assembly-error (e) e))
              'syntax-error)))
+
+(test org-places-and-end-names-the-entry-and-stops-the-assembly
+  (let ((assembly (assemble-string (format nil ".ORG 1000~%A: .WORD 5~%START: .WORD 6~%.END START~%.WORD 7~%"))))
+    (is (null (assembly-errors assembly)))
+    (is (= #o1000 (assembly-origin assembly)))
+    (is (= #o1001 (assembly-entry assembly)))
+    (is (equalp #(5 6) (assembly-words assembly)))                  ; the word after .END was never read
+    (is (search "origin 001000  entry 001001  2 words"
+                (with-output-to-string (s) (write-listing assembly s)))))
+  (let ((assembly (assemble-string (format nil ".=2000~%.WORD 1~%.END~%"))))
+    (is (= #o2000 (assembly-entry assembly)))))                      ; bare .END: the origin

@@ -13,3 +13,4 @@ POLL:   SKIPL   @#UXCSR         ; transmitter ready?
         JRST    LOOP
 DONE:   HALT    0
 STR:    .ASCIZ  "Hello, world!\n"
+        .END

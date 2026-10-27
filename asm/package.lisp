@@ -16,7 +16,7 @@
            #:make-symbol-table #:lookup #:define-symbol #:resolve-symbol #:undefined-symbols
            ;; assembling
            #:assembly #:assembly-origin #:assembly-words #:assembly-symbols #:assembly-statements
-           #:assembly-errors #:assembly-error-strings #:assembly-strict
+           #:assembly-errors #:assembly-error-strings #:assembly-strict #:assembly-entry
            #:stmt #:stmt-line #:stmt-source #:stmt-address #:stmt-size #:stmt-words #:stmt-kind
            #:assemble-string #:assemble-file #:write-image #:write-listing
            ;; macros
