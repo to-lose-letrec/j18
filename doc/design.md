@@ -1,0 +1,689 @@
+# 18-bit CPU Design
+
+Oct 4, 2026 · @James Taylor
+
+## Overview
+
+An 18-bit, big-endian CPU built to be fun to implement and program, and easy to port to FPGAs and emulators. It deliberately combines the best of three machines:
+
+- **PDP-10:** register-plus-memory instructions, any register as a stack pointer, compare-and-skip, AOJ/SOJ loops, LDB/DPB bitfields, PUSHJ/POPJ calls with skip return.
+- **PDP-11:** 3-bit operand modes, immediate and PC-relative operands through the modes, extension words only when needed.
+- **M6809:** several stacks usable at the same time, with push/pull by register mask.
+
+Portability: Xilinx 18Kb and Lattice ECP5 block RAMs natively support 9- and 18-bit widths. A C emulator holds a word in a masked `uint32_t`.
+
+External memory: the rule is lane alignment. Any arrangement where no chip spans the halfword boundary at bit 9 gives one-cycle byte stores; any that does makes every STB a read-modify-write. Three ×8 chips at 6 bits each fail the rule. Four candidates pass it. (1) FPGA block RAM, the primary: Xilinx 7-series and Lattice ECP5 blocks are natively ×18 with 9-bit byte-write enables, and an XC7A100T holds 270K words, the whole address space, on chip; an XC7A200T holds 730K. (2) A ×18 synchronous SRAM, sold for parity use, whose two 9-bit lanes each have a byte-write enable; only the 18 Mbit class (1M × 18, TQFP-100, 3.3 V) is still in production and it wants a clock and a controller. (3) Two 256K × 16 asynchronous SRAMs, one per halfword, each byte in its chip's low 9 bits; 44-pin SOJ at 1.27 mm (AS7C34098A, 10 ns) or TSOP II (AS6C4016, 55 ns), 7 bits wasted per lane. (4) Four 512K × 8 DIP-32 parts at 8+1 per halfword (AS6C4008, 55 ns, 2.7 to 5.5 V): two chips carry the octets and two carry the ninth bits, socketable and breadboardable. Proposed; the choice follows the FPGA board.
+
+## Data formats
+
+Words are 18 bits, bytes are 9 bits, and the byte at the lower address is the high half of a word.
+
+| Item | Value | Status |
+| --- | --- | --- |
+| Word | 18 bits | Settled |
+| Byte | 9-bit slot, 2 per word | Settled |
+| Byte order | Big-endian | Settled |
+| Byte width on load/store | 8 or 9 bits, signed or unsigned | Settled |
+| Bit numbering | 0 = LSB, 17 = MSB; byte 0 of a word is bits 17–9 | Settled |
+
+### SIXBIT names
+
+Names are SIXBIT, fixed length, three characters per word. Settled 2026-10-26.
+
+**Encoding.** The PDP-10's: a SIXBIT code is the ASCII code minus 040, so the set runs from space (0) through the digits (020–031) and the uppercase letters (041–072) to underscore (077). Three characters sit at positions 12, 6 and 0, left to right, so a word reads as a three-character group in a dump. Names pad on the right with spaces, which are zeros, so a short name equals its padded form and the numeric order of the words is the alphabetical order of the names.
+
+**Fixed length.** A six-character name is exactly two words, compared with two CAMs, and nothing longer is a name. Where a name goes: filenames, Forth headers, DDT symbols, directory entries. Text is never SIXBIT; it is 9-bit ASCII in bytes. This also settles the symbol-table encoding: the PDP-10's squoze and the PDP-11's RADIX-50 pack three characters of a 40- or 50-symbol alphabet into 16 or 17 bits, which buys nothing over three in 18 and costs a multiply and a divide per character against one EXT. One name encoding everywhere.
+
+**Assembler.** `SIXBIT /NAME/` lays down a name padded to the word; character constants are ASCII, and a SIXBIT character is written as the ASCII one minus 040.
+
+**The idiom**, unpacking a two-word name to the terminal:
+
+```
+; R1 -> the name, two words.  Pair R2/R3, descriptor in R4, count in R0.
+        MOVEI   R0, 2
+WORD:   MOVE    R2, (R1)+           ; next word
+        MOVEI   R4, 1406            ; first character: p = 12, s = 6
+CHAR:   EXT     R2, R4              ; R3 = the character
+        ADDI    R3, 40              ; to ASCII
+        PUSHJ   R6, TYO             ; type R3
+        SUBIL   R4, 600             ; next position; skip once past 0
+        JRST    CHAR
+        SOJN    R0, WORD
+```
+
+Packing is the mirror: SUBI 40, then DEP with the same stepping descriptor, depositing a space, zero, when the input runs short.
+
+**Register planning.** EXT's result lands in R+1, so the descriptor cannot live in R+1 and the word cannot share a register with the pointer. A field loop occupies four registers before it has done anything: the word, the field, the descriptor and the pointer. That is the price of the pair convention and it is acceptable, but a loop planned with the word in R2 and the descriptor in R3 will overwrite its own descriptor.
+
+## Instruction format
+
+Settled: a 6-bit opcode followed by four 3-bit fields, each aligned to one octal digit, so an instruction reads directly as 6 octal digits.
+
+&#91;embedded content: instruction word · 6|3|3|3|3 fields\]
+
+reg names the register operand, always written first; the mnemonic gives the direction, as with MOVE and MOVEM or LDB and STB; reg code 7 names ISP in stack instructions and is reserved elsewhere. idx code 7 denotes the PC, which is not in the register file. mode + idx form a PDP-11-style operand specifier, which absorbs the old indirect bit as the deferred modes. aux holds the skip condition, the byte width, an opcode extension, or EXT's sign-extend and skip bits, depending on the instruction.
+
+## Addressing modes
+
+Settled: the 3-bit mode field and the idx register form a PDP-11 operand specifier. Only modes 6 and 7 add an extension word, so register operations take one word.
+
+| Mode | Syntax | Operand | Extension word |
+| --- | --- | --- | --- |
+| 0 | `R` | the register itself | no |
+| 1 | `(R)` | memory at R | no |
+| 2 | `(R)+` | memory at R, then R is incremented | no |
+| 3 | `@(R)+` | memory at the address stored at R, then R is incremented | no |
+| 4 | `-(R)` | R is decremented, then memory at R | no |
+| 5 | `@-(R)` | R is decremented, then memory at the address stored at R | no |
+| 6 | `X(R)` | memory at R + X | yes (X) |
+| 7 | `@X(R)` | memory at the address stored at R + X | yes (X) |
+
+With idx code 7, which denotes the PC, the same modes give the familiar forms:
+
+- Immediate = `(PC)+`, absolute = `@(PC)+`, relative = `X(PC)`, relative deferred = `@X(PC)`.
+- Indirection is single-level, because an 18-bit indirect word holds only an address.
+- The assembler names variants by mode (ADD, ADDI, ...), so programmers see more than 64 instructions. This is settled.
+- Autoincrement steps by 1: one word in word ops, one byte in byte ops (see Byte addressing).
+- idx code 7 with modes 0, 1, 4 and 5 is undefined and traps, so the PC is never a register-mode or autoincrement operand. Settled 2026-10-11.
+
+## Registers and stacks
+
+There are seven general registers, R0–R6, any of which can be a stack pointer, as on the PDP-10. The PC and the interrupt stack pointer ISP are dedicated registers outside the file. In an operand specifier idx code 7 denotes the PC, which gives immediate and PC-relative addressing; reg code 7 names ISP in PUSH, POP and PUSHJ. No data instruction can write the PC: every transfer is PUSHJ, JSP, JRST, JUMP, JFCL, POPJ or RTI, so a disassembly shows each one in the opcode column.
+
+| Register | Role | Status |
+| --- | --- | --- |
+| R0–R6 | General purpose; any of them can be a stack pointer | Settled |
+| PC | Program counter, dedicated; idx code 7 in operand specifiers | Settled |
+| ISP | Interrupt stack pointer, dedicated; reg code 7 in stack instructions; resets to 0 and wraps to the top of memory | Settled |
+
+- **Stacks grow downward.** Push is pre-decrement and pull is post-increment, the same as modes 4 and 2, as on the PDP-11 and 6809. The PDP-10's upward stack carried a count in the left half of P, which has no room here. Settled.
+- **Any register, several at once.** Stack instructions name their pointer in reg, so two or more stacks work at the same time, as on the 6809, with no privilege banking. By ABI convention R6 is the return stack and R5 the second stack, which is the return and data stack for a Forth. Settled.
+- **Placement is software's choice.** No stack is at a fixed address. ISP resets to 0, so its first pre-decrement push wraps and lands at the top word of memory: the interrupt stack grows down from the top with no initialization, and the monitor puts the user stack below it. Vector placement is still open. Settled.
+- **Index 0 is an ordinary register:** the mode field already says whether an operand is indexed, so the PDP-10 rule "index 0 means no index" isn't needed. Settled.
+- **Push and pull by register mask, 6809 style.** reg names the stack pointer, and mode, idx and aux give 9 bits: an 8-bit mask for R0–R6 and PC, and a ninth bit for the status word ST. Mask bit n is Rn, bit 7 is PC and bit 8 is ST, so the mask fills the three octal digits after reg (POPJ = 200, RTI = 600). PUSH stores in descending bit order, ST, PC, R6 … R0, so R0 is nearest the top; POP loads in ascending order, and a POP naming PC or ST takes effect before the next fetch. The pointer register's own bit must be clear. Opcodes PUSH and POP, spelled out; a single register is a one-bit mask, so the PDP-10 forms PUSH R6, R0 and POP R6, R0 are just the one-bit-mask forms of those two opcodes, and they still do opposite things: in a Forth, PUSH R5, R0 pushes TOS onto the data stack and POP R5, R0 pulls it back. PUSH takes registers only: a memory word is pushed with MOVEM to -(R). Notation: in assembly the mask is written as a list in braces, PUSH R6, {R2, R3} or POP ISP, {R0, R1, ST, PC}, and the braces mean "these registers, as one mask": the assembler sets bit n for each Rn named, bit 7 for PC and bit 8 for ST, in any order written, and R0..R6 is the range form. The order of transfer is fixed by the bit order above, never by the order inside the braces. So {R2, R3} is mask 014, {R2, R3, PC} is 214, {PC} is 200 and {ST, PC} is 600, which is why POPJ and RTI are just names for two masks. Settled.
+- **Calls, PDP-10 style.** PUSHJ pushes the return address on the stack named in reg and jumps to the effective address. JSP saves the return address in reg and jumps, for leaf routines with no stack; the return is `JUMPA (R)`. POPJ is POP with only the PC bit set; there is no separate return opcode. Settled.
+- **Skip return is unchanged from the PDP-10:** `AOS (R6)` then POPJ. The instruction after a skip-returning call must be one word, which JRST guarantees. There is no return-and-skip opcode. Settled.
+- **Interrupts use ISP.** An interrupt is the hardware executing PUSH ISP, {ST, PC}, so the entry frame equals a software push and a handler returns with one POP naming its registers, ST and PC. RTI is `POP ISP, {ST, PC}`. Handlers save registers with `PUSH ISP`. ISP is loaded and stored through the PI processor device, exec-only, giving one interrupt stack per process (see Protection and privilege). Settled.
+- **Overflow** is not detected by the base machine, as on the 6809; base-and-limit protection will supply a guard region below the stack. Settled.
+
+A brace list is a set of registers, and PUSH or POP moves exactly as many words as there are names in it. `POP ISP, {ST, PC}` is not one value going to two places: ISP names the stack, the braces name what comes off it, and two names mean two words and two increments of ISP, in bit order, PC (bit 7) from the lower address and ST (bit 8) from the one above it:
+
+```
+before:   1(ISP): ST      pushed first, higher address
+          0(ISP): PC      pushed last, top of stack
+
+POP ISP, {ST, PC}         PC ← 0(ISP), ST ← 1(ISP), ISP ← ISP + 2
+```
+
+The frame is a struct, not a sequence. After any PUSH, ascending addresses from the pointer hold the named registers in ascending number, lowest register nearest the top, so memory reads like the register file laid out in order and a saved frame can be indexed by register number. The push order is whatever produces that layout on a downward-growing stack, which is descending, and the pop order is its reverse. On POP, R0 does take the first word off the stack; on PUSH it is written last, so it ends on top. The list order and the transfer order are both irrelevant once the picture is seen:
+
+```
+after PUSH R6, {R0..R6, PC, ST}:
+  0(R6) R0   1(R6) R1   …   6(R6) R6   7(R6) PC   8(R6) ST
+```
+
+Stack idioms. The mask is the three octal digits after reg, bit n = Rn, 7 = PC, 8 = ST:
+
+```
+        POPJ    R6,                     ; POP R6, {PC}            mask 200
+        PUSH    R6, R1                  ; one register, as on the PDP-10
+f:      PUSH    R6, {R2, R3}            ; callee-saved prologue   mask 014
+        POP     R6, {R2, R3, PC}        ; restore and return      mask 214
+        MOVE    R3, 1(R6)               ; saved registers sit lowest-numbered on top
+        POP     R5, {R0, R1}            ; two cells off one stack ...
+        PUSH    R6, {R0, R1}            ; ... onto another, order preserved
+int:    PUSH    ISP, {R0, R1}           ; entry frame is already PUSH ISP, {ST, PC}
+        POP     ISP, {R0, R1, ST, PC}   ; handler exit; RTI alone is mask 600
+        PUSH    ISP, {R0, R1, R2, R3, R4, R5, R6}   ; context switch: whole process, mask 177
+        POP     ISP, {R0..R6, ST, PC}   ; resume another process,  mask 777
+```
+
+The hardware walks the mask from bit 8 down on PUSH and from bit 0 up on POP, so a frame unstacks exactly as it was stacked. A memory word is pushed with MOVEM to -(R); the pointer register's own bit is never set.
+
+## Byte addressing
+
+Settled 2026-10-25: B. Addresses name 18-bit words, and a 9-bit byte is simply a halfword. This keeps the full 256K-word space with no alignment rules, and word code never thinks about bytes.
+
+|  | A: byte-addressed | B: word-addressed, byte index |
+| --- | --- | --- |
+| An 18-bit address names | a 9-bit byte | an 18-bit word |
+| Address space | 256K bytes = 128K words | 256K words = 512K bytes |
+| `char *` vs `int *` | same representation | one word each; `char *` = word address × 2 + half |
+| Autoincrement step | 1 for bytes, 2 for words | 1 word; byte ops scale the index register by bytes |
+| Alignment | words at even addresses; odd addresses trap | none needed |
+| Growth path | PDP-11-style MMU onto wider physical memory | not needed until 256K words |
+
+Ruled out: PDP-10 byte pointers (C). A pointer holding address, position and size can't fit in 18 bits with an 18-bit address.
+
+How B works:
+
+- **Byte index in the idx register.** In byte ops, idx holds a byte index: word = R>>1, half = R&1. With mode 6 `X(R)`, X is a word base, so `LDB R0, BUF(R1)` reads byte R1 of BUF.
+- **Autoincrement steps one byte.** `(R)+` in a byte op adds 1 to the index, so walking a buffer needs no extra arithmetic.
+- **Devices are not a byte problem.** IDE, UARTs and other byte-wide devices never see memory addresses. Each device register is a word with its data in the low 8 or 16 bits, read and written with I/O loads and stores (PDP-10 DATAI/DATAO style).
+- **Pack and unpack.** One instruction moves a 16-bit device value to or from the two 8-bit bytes of a word, so IDE sectors pack two octets per word.
+- **C's `char *` is one word:** the byte index, word address × 2 + half, which is the form byte ops already take in idx, so `LDB R0, (R1)+` walks a string. Every pointer is one word, as old Unix and Minix code assumes, and the compiler inserts one shift at each `int *` ↔ `char *` cast. The limit is that byte-addressable data must sit in the first 128K words of a process's address space. With base-and-limit relocation that limit is per process, not per machine, and code can sit above it because function pointers never become `char *`. Fat pointers were rejected because no addressing mode takes a base register plus a byte register, so every byte access would cost a MOVE and an EXT, and `void *`, `malloc` and `memcpy` would all turn fat. A descriptor plus a word address stays available for the rare program that needs bytes beyond 128K words. Settled 2026-10-25.
+
+Variable byte width is a load/store attribute. Settled 2026-10-11:
+
+1. **Width as a load/store attribute.** Every memory slot is 9 bits. Byte loads and stores (`LDB`, `STB`) take a width of 8 or 9 bits plus a signed/unsigned choice, 4 combinations in two aux bits. An 8-bit store clears bit 8 of the slot, so octet buffers read back clean at 9 bits. Widths 7, 8 and 9 all address the same halfword slots, but 6 would mean three per word and PDP-10 byte-pointer stepping, so widths 6 and 7 are dropped and sub-slot packing is bitfield work. The spare aux bit on `LDB` is skip if nonzero, written LDBN, so a string loop's exit sits under the load (settled 2026-10-11).
+
+## Register field operations
+
+EXT and DEP treat a word as a record of fields. They are not byte operations: bytes are addressable memory units and belong to LDB and STB, while a field lives inside a word that is already in a register. Settled 2026-10-25.
+
+What they are for:
+
+- **Decoding instructions.** DDT's disassembler and an emulator split a word into opcode (6 bits at 12), reg (3 at 9), mode (3 at 6), idx (3 at 3) and aux (3 at 0).
+- **Device status and control.** Picking a ready bit or an error code out of a CONI word, or building a CONO word.
+- **System structures.** Protection words, directory entries, flags packed into a word.
+- **Packed SIXBIT.** Three 6-bit characters per word at positions 12, 6 and 0, as in filenames and DDT symbols.
+
+In nearly every case the field is a constant fixed at assembly time, so the descriptor is an operand, usually immediate, and never ties up a register it doesn't need.
+
+Encoding:
+
+- **Register pair.** reg holds the word and reg+1 holds the field, right-justified. EXT copies the field out into reg+1, and DEP copies the low s bits of reg+1 into the field of reg; the mnemonic gives the direction, as with LDB and STB. The word stays put, so a disassembler can EXT field after field without reloading it. reg = R6 traps, since there is no R7 to pair with, as for MUL.
+- **The operand is the descriptor,** through the usual mode and idx. A constant field uses the immediate alias, EXTI or DEPI; a stepping field keeps its descriptor in a register.
+- **Descriptor format.** p sits in bits 11–6 and s in bits 5–0, so a descriptor reads as four octal digits, pp ss: the opcode field is p = 12, s = 6, written 1406. Bits 17–12 are zero, and a descriptor with p + s over 18 traps.
+- **aux on EXT.** Bit 0 sign-extends the field (EXTS), bit 1 skips if the field is nonzero (EXTN, the twin of LDBN), and bit 2 is spare. DEP's aux is free.
+
+Because p is in the high part, stepping past position 0 makes the descriptor negative, which a result-skip catches. Walking a packed SIXBIT word, with the word in R0:
+
+```
+        MOVEI  R3, 1406     ; first character: p = 12, s = 6
+LOOP:   EXTN   R0, R3       ; R1 = character; skip if nonzero
+        JRST   DONE         ; a zero (space) ends the name
+        ...                 ; use R1
+        SUBIL  R3, 600      ; next position; skip once past position 0
+        JRST   LOOP
+DONE:
+```
+
+### Multiply and divide
+
+MUL and DIV work on a register pair, as EXT and DEP do, and follow the PDP-10's shape. MUL multiplies reg by the operand and leaves the full 36-bit product in the pair, high word in reg and low word in reg+1. DIV divides the 36-bit value in the pair by the operand and leaves the quotient in reg and the remainder in reg+1, the remainder taking the sign of the dividend. Both are signed. reg = R6 traps, since there is no R7 to pair with. Divide by zero, or a quotient that does not fit in 18 bits, sets the sticky ND flag and leaves the pair unchanged, as the PDP-10's No Divide does; a trap can be layered on when traps are designed. Settled 2026-10-26.
+
+The full product is free in hardware: a 7-series DSP slice multiplies 18 × 18 with the 36-bit result in one cycle, so the TLS estimates that lean on it hold. aux on both stays free and is the reserve for variants; unsigned forms (MULU, DIVU) for 18-bit bignum limbs and single-word forms (IMUL, IDIV) are the first candidates.
+
+## Control flow
+
+Settled: control flow uses PDP-10-style compare-and-skip instead of general condition flags. A condition compares a register with an operand directly, so no flag register sits between them.
+
+Settled: the 3-bit aux field holds the condition, so each skip/jump family costs one opcode instead of eight. aux 0 never skips, so the bare forms are plain operations, and setting bit 2 negates any condition.
+
+| aux | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Condition | never | E | L | LE | always | N | GE | G |
+
+| Family | Action | Skips or jumps when |
+| --- | --- | --- |
+| CAM / CAI | compare register with operand | condition holds |
+| SKIP | test operand | condition holds |
+| JUMP | test register | condition holds |
+| AOS / SOS | add or subtract 1 to memory | condition holds |
+| AOJ / SOJ | add or subtract 1 to a register | condition holds (loop counters) |
+| JRST | one-word PC-relative jump, 12-bit signed word displacement | always |
+
+The immediate forms (CAI, etc.) come from the mode field, so the whole family takes about 7 opcodes.
+
+JRST is the one-word unconditional jump: the 12 bits after the opcode hold a signed word displacement from the PC, reaching 2048 words either way, and the assembler errors when the target is out of reach, so a JRST is known to be one word on sight. JUMPA is the long form with the full operand modes. Settled 2026-10-11.
+
+Open issues:
+
+- **Skip length.** The next instruction may be one or two words. Settled 2026-10-11: a taken skip reads the first word of the next instruction and advances by its length. An instruction is two words when it has an operand specifier and either mode is 6 or 7, or idx is 7 with mode 2 or 3; everything else, including JRST, TRAP, PUSH and POP, is one word. The cost is one extra fetch on a taken skip. The same length function serves the disassembler and the debugger's single step. Skip return no longer depends on this: the skipped instruction after a skip-returning call is one word by convention, and JRST is always one word.
+- **Unsigned compares.** Addresses use all 18 bits, so pointer compares need unsigned conditions. Settled 2026-10-11: CAMU, one opcode, the unsigned twin of CAM with the same eight aux conditions and CAIU by mode. Only the two-operand compare needs it: SKIP and JUMP test against zero, the loop counters are signed, and bytes from LDB are positive. Mnemonics put the U after the condition: CAMLU, CAMLEU, CAMGU, CAMGEU and CAILU, CAILEU, CAIGU, CAIGEU; the E, N, never and always forms duplicate CAM. Rejected: a software sign flip (two instructions and a scratch register per pointer compare), subtract and JFCL on carry (three or four instructions), and a signedness bit (aux is full).
+
+### Carry and flags
+
+Settled: a status word holds three arithmetic flags, C, V and ND (see Status word below). Comparisons still use skips, never flags.
+
+- **Only arithmetic sets the flags:** ADD, SUB, ADC, SBC, increments and shifts. Loads, moves, logic ops and skips leave them unchanged.
+- **C** holds the carry or borrow from the most recent arithmetic op.
+- **V** is sticky: set on signed overflow, and cleared only when tested.
+- **ADC / SBC** add or subtract including C, for any precision.
+- **JFCL** (jump on flags and clear): reg is a 3-bit flag mask and mode + idx give the target. It jumps if any masked flag is set, then clears the flags it tested. Mask bit n is ST bit n: C, V and ND, which fill it exactly.
+- **Interrupts** push two words to ISP, ST and then the PC, the same order as PUSH ISP, {ST, PC}, so a handler's POP can restore its registers and return in one instruction (order changed 2026-10-11).
+
+```
+ADD  R1, lo(Y)     ; low halves; sets C
+ADC  R0, hi(Y)     ; high halves plus C; sets V on signed overflow
+JFCL V, OVFL       ; optional: jump if V, then clear it
+```
+
+Settled 2026-10-25: result-skips on ADD, SUB, ADC and SBC. aux holds a skip condition tested on the result, using the same eight conditions as AOS and AOJ, so SUBE R0, R1 subtracts and skips if the result is zero. Unlike AOS and AOJ, the step can be any operand, which the PDP-10 could not do: ADDIL R0, 5 adds a constant and skips if the result went negative. The I comes before the condition, as in CAIL, and costs nothing: it is the immediate-mode alias every operand instruction already has. Since aux 0 never skips, the plain forms are unchanged. The Boolean ops and LSH/ASH/ROT already use aux to pick their function, so they get no result-skips. TDN covers logic results, and MOVE with a skip is SKIP.
+
+Bit tests, settled 2026-10-26: TDN reg, op ANDs the register with the operand, skips on the aux condition tested on that result, and stores nothing. It is the PDP-10's test-direct family under its own names: TDN never skips, TDNE skips if the masked bits are all zero, TDNN if any is set, TDNA always, and the remaining conditions test the AND result as a signed number. The immediate alias is TRNE and its kin, the PDP-10's right-half-immediate tests, which here cover the whole word; TDNEI is also legal under the I rule. AND is symmetric, so either operand may be the mask: `TRNE R0, 100` tests bit 6 of a CSR copy in R0, and `TDNN R1, tty` tests the CSR against a mask in R1, which is the CONSZ and CONSO idiom for memory-mapped devices. One opcode; the alternative was an AND into a scratch register and a SKIP.
+
+### Status word
+
+ST is an 18-bit word whose right byte belongs to the user and whose left byte belongs to the kernel. Settled 2026-10-26.
+
+| Bits | Field | Writable in user mode |
+| --- | --- | --- |
+| 0 | C, carry | yes |
+| 1 | V, overflow, sticky | yes |
+| 2 | ND, no divide, sticky | yes |
+| 3 | T, trace: trap after every instruction | yes |
+| 4–8 | spare | yes |
+| 9 | U, user mode | no |
+| 10–12 | PRI, current interrupt priority, 0–7 | no |
+| 13 | spare (UIO dropped 2026-10-26 with memory-mapped I/O) | no |
+| 14–17 | spare | no |
+
+The flags sit at bits 0–2 so that JFCL's 3-bit mask is ST bits 0–2 directly: C, V and ND fill it exactly. V means arithmetic overflow and nothing else; ND is set by DIV on a zero divisor or a quotient that does not fit, and both are sticky so a loop checks once at the end.
+
+The halves carry the privilege rule. In user mode a POP or RTI that names ST loads only the right byte, so a user program can set T to single-step itself but cannot change its mode or its priority. In exec mode a POP of ST loads all 18 bits. Any mode may read ST, through PUSH with its mask bit.
+
+The priority follows the PDP-11, not the PDP-10: the current level lives in ST rather than in the interrupt device. An interrupt at level n pushes ST and PC to ISP, clears U and T, sets PRI to n and jumps through its slot; interrupts at or below PRI are held off. The handler ends with RTI, which restores the old U, PRI and T in one POP, so dismissing the level costs nothing. A trap (TRAP n, an illegal or privileged instruction, a bounds violation, a trace trap) enters the same way but leaves PRI unchanged, since a trap is not an interrupt. A user program that needs a device gets the I/O page, or part of it, mapped into its high segment; the UIO flag that first stood at bit 13 was dropped with the memory-mapped I/O model.
+
+## Interrupts and traps
+
+Seven priority levels, slots per level, and the PDP-10's low-core map. Settled 2026-10-26.
+
+**Levels.** PRI in the status word is three bits: levels 1–7, with 0 meaning none. Level 7 is the highest and a request at or below PRI is held off. This is the PDP-11 convention, the reverse of the PDP-10's, where level 1 was the top. Seven request lines feed a priority encoder. Each device is assigned a level by the level field of its CSR, written with CONO, with a hardware default so the ROM works before an OS runs; a machine with more devices than levels shares a level and polls with CONI, as the PDP-10 did. Defaults: console or panel key at 7, clock at 6, disk at 5, UART at 4, display and others below.
+
+**Slots.** Each slot is two words of ROM holding `JUMPA @VEC+n`, relative deferred through a RAM table VEC that the ROM initialises and the OS overwrites as it takes devices over. The ROM sets every level entry to a dismissing RTI and every trap entry to the executive DDT, so the machine is debuggable before any OS exists. The PC resets to 0 and the ROM begins with a jump over the vector area.
+
+| Octal | Slot | Enters on |
+| --- | --- | --- |
+| 0 | reset | power-up; runs straight into ROM |
+| 40 | TRAP n | the TRAP instruction: system calls |
+| 42–57 | levels 1–7, two words each | device interrupts |
+| 60 | illegal instruction | undefined opcode, or reg = R6 on a register-pair op |
+| 62 | privileged instruction | HALT in user mode, or any use of ISP |
+| 64 | bounds violation | protection, when designed |
+| 66 | trace | T set: after each instruction |
+| 70–77 | spare | future traps |
+
+**Entry and exit.** An interrupt or trap is the hardware executing `PUSH ISP, {ST, PC}`, then clearing U and T and fetching the slot. An interrupt also sets PRI to its level; a trap leaves PRI unchanged. The handler ends with `POP ISP, {..., ST, PC}` (RTI when nothing else was saved), which restores the old mode, level and trace bit in one instruction, so dismissing a level costs nothing. Interrupts are taken between instructions: a taken skip, a two-word instruction and a multi-register PUSH or POP each complete first.
+
+**Trap numbers.** A TRAP handler reads its number back from the instruction, as the PDP-11 did. The saved PC is one word into the frame and points past the TRAP word:
+
+```
+trap:   MOVE    R0, (ISP)           ; saved PC, on top of the frame, just past the TRAP
+        MOVE    R0, -1(R0)          ; the TRAP word itself
+        ANDI    R0, 7777            ; the 12-bit number
+```
+
+**A device handler**, end to end, with the console UART at level 4:
+
+```
+tty:    PUSH    ISP, {R0, R1}       ; ST, PC already pushed; PRI = 4, exec mode
+        DATAI   R0, TTY             ; the character
+        ...                         ; queue it
+        CONO    R1, TTY             ; re-arm: R1 holds the CSR bits
+        POP     ISP, {R0, R1, ST, PC}
+```
+
+The console key at level 7 enters the executive DDT from ROM, which is how DDT is reached when nothing else works. Device-supplied vectors were considered and declined: with one level per device the per-level slot is already a per-device slot, and the PDP-10 model needs no vector on the bus.
+
+## Protection and privilege
+
+Two segments split at bit 17, KA10 style, with the processor's own state reached through two exec-only devices. Settled 2026-10-26.
+
+**Segments.** In user mode (U = 1) an address with bit 17 clear is in the low segment and one with bit 17 set is in the high segment. Each has a base and a limit in words, any word, no page granularity; the high segment also has a write-protect bit. Every user reference, instruction fetch included, is checked against its segment's limit and relocated by its base. In exec mode there is no relocation and no check. The low segment is the byte-addressable data the Byte addressing section already confines to the low 128K words; the high segment is code, and a shared write-protected high segment is how one copy of a runtime serves every process, as TOPS-10 and ITS did it. A limit of zero means no segment, so a process may have only a low segment.
+
+**What traps.** A reference at or past its segment's limit; a write to a protected high segment; a carry out of the base-plus-offset add, so a bad base cannot wrap into the kernel; in user mode, HALT and any instruction naming ISP as reg 7. The I/O page is physical and reachable only through a segment the kernel maps, so user I/O is a mapping decision; the APR and PI blocks are never mapped.
+
+**Faults are not restartable.** The saved PC is past the instruction and auto-increment side effects may have happened. The OS kills the process or hands it to its DDT; stack growth is an explicit system call, as in early Unix, not a fault. The APR fault register holds the virtual address that failed and the kind: fetch, read, write or protected.
+
+**The kernel reaches user space PDP-10 style**, by reading the user's base and limit from APR and using the addressing modes it has:
+
+```
+                                    ; R1 = user pointer, R2 = user LLIM, R3 = user LBASE
+        CAMLU   R1, R2              ; unsigned: pointer below the limit?
+        JRST    efault              ; no: bad address
+        ADD     R1, R3              ; relocate
+        MOVE    R0, (R1)            ; the user's word
+```
+
+PDP-11-style previous-mode moves were declined with the previous-mode field in ST. PXCT, opcode 70 on the reference tab, settled later the same day, does their job better: it executes one instruction with its operand reads or writes mapped and bounds-checked in the user's context, so a system call fetches an argument with PXCT over a MOVE and copies a buffer with PXCT over a BLT, one instruction each with the hardware doing the checking. The hand method above is the fallback and the statement of what the hardware does.
+
+**Processor devices, in place of SPEC.** The KA10 loaded its relocation register with DATAO APR and ran its PI system with CONO PI, so the naming rule gives these their PDP-10 form and the SPEC placeholder is dropped. Both devices are exec-only: their blocks are never mapped into a user segment.
+
+| Device | Registers |
+| --- | --- |
+| APR | LBASE, LLIM, HBASE, HLIM with the protect bit, fault address and kind |
+| PI | ISP, pending and enabled level masks |
+
+**One interrupt stack per process.** ISP is stored and loaded through PI, so a kernel that blocks inside a system call keeps a kernel stack per process. The switch is the stack idiom plus two moves:
+
+```
+        PUSH    ISP, {R0, R1, R2, R3, R4, R5, R6}   ; ST, PC already on the stack
+        DATAI   R0, PI                               ; ISP: this process's stack pointer
+        MOVEM   R0, PCB_ISP(R6)                      ; into its control block
+        MOVE    R0, PCB_ISP(R5)                      ; the next process
+        DATAO   R0, PI
+        POP     ISP, {R0..R6, ST, PC}
+```
+
+Each device is a 16-word block in the I/O page (see I/O model); APR and PI are the top two blocks.
+
+## I/O model
+
+Memory-mapped, PDP-11 style, with the PDP-10's four-verb discipline kept as a convention and its mnemonics kept as macros. Settled 2026-10-26.
+
+**Why memory-mapped.** Every instruction and addressing mode works on a device register, so a C driver is a volatile pointer, DDT examines a device the way it examines anything else, the emulator dispatches on address, and a device with eight registers is eight words. Privilege comes from the segment map: the page is physical and a user program reaches it only through a segment the kernel maps, which makes user I/O a kernel decision expressed in the one mechanism the machine already has. The PDP-10's I/O instructions were declined for the cost of reaching devices through four instructions only, and their lack of a clean answer for multi-register devices.
+
+**The page.** 4K words at 10000–17777, just above the ROM, word-only, decoded in the FPGA to the device bus. It sits low rather than at the top so that the stacks, which grow down from the top of memory, and ISP, which resets to 0 and first pushes to 777777, never border a device register: a kernel stack underflow reads kernel data, not a device. The PDP-11 put its page at the top for a 16-bit sign-extension reason that does not apply here.
+
+| Octal | Region |
+| --- | --- |
+| 0–7777 | ROM: Forth and DDT, vectors at 40–77 |
+| 10000–17777 | I/O page: 256 blocks of 16 words |
+| 20000 up | kernel RAM, then user memory, stacks growing down from 777777 |
+
+The ROM is 4K words because the firmware is a machine Forth and a small DDT, not an ANS system; if it ever needs 8K, the page moves to 20000 and nothing else changes.
+
+**Blocks and the CSR.** Each device owns a 16-word block. Word 0 is its control and status register: READY at bit 17, so `SKIPL csr` is the poll; ERROR at bit 16; interrupt enable at bit 6; the device's interrupt level in bits 0–2, which is how a device is assigned a level. Word 1 is the data word. Words 2–17 are the device's own: DMA address and count for the disk and display, registers for CF, and so on. A data word is non-destructive to read; a device that consumes on read puts the take on a separate word or on an acknowledge bit, so a DDT examine never eats a character. The processor devices are the top two blocks of the page: APR holds LBASE, LLIM, HBASE, HLIM, the fault address and kind; PI holds the pending and enabled level masks in its CSR and ISP in its data word. Neither block is ever mapped into a user segment.
+
+**Network interface and its DMA contract.** The NIC is a 16-word block like the others, with transmit and receive descriptor rings in memory, each descriptor a buffer word address and an octet count. The contract the TCP/IP stack depends on is the shape of a frame in memory: one octet per 9-bit byte with bit 8 clear, octet 0 of the frame in the left half of the first word, ascending from there, and the count in octets, so an odd-length frame leaves its last right half zero. Transmit reads the same shape and ignores bit 8. Buffers sit in the low 128K words so `char *` reaches them. The consequences are what make a stock stack portable: a header struct of 1-, 2- and 4-byte fields overlays a frame at the same byte offsets as on the wire; `ntohs` and `htons` become a repack of two 9-bit halves to 8-bit halves, one shift and a mask, and `ntohl` and `htonl` the same over a pair; the one's-complement checksum sums repacked words; and an 8-bit STB produces exactly this shape, so a frame built in software needs no conversion. Nothing in the stack need know the byte is 9 bits except those four macros and the checksum. Under the emulator the device is backed by a host TAP interface, so the driver is written once for both. Settled 2026-10-26.
+
+**The macros.** The PDP-10 verbs survive as assembler macros in reg-first order, at no opcode cost:
+
+| Macro | Expands to | Meaning |
+| --- | --- | --- |
+| CONI reg, dev | MOVE reg, dev | read the CSR |
+| CONO reg, dev | MOVEM reg, dev | write the CSR from a register |
+| DATAI reg, dev | MOVE reg, dev+1 | read the data word |
+| DATAO reg, dev | MOVEM reg, dev+1 | write the data word |
+
+CONO takes a register where the PDP-10's took an immediate, since there is no store-immediate. A CSR bit is set or cleared in one instruction with IORM or ANDCAM, the PDP-11's BIS and BIC, since the memory-destination Boolean group was added on the reference tab.
+
+```
+tty:    .EQU    10700               ; block 70 of the page
+        MOVEI   R0, 104             ; interrupt enable, level 4
+        CONO    R0, tty             ; MOVEM R0, tty
+        ...
+wait:   SKIPL   tty                 ; READY is the sign bit
+        JRST    wait
+        DATAI   R0, tty             ; MOVE R0, tty+1
+```
+
+**What moved.** UIO leaves the status word, since there are no privileged I/O instructions for it to permit; bit 13 is spare. The I/O opcode is dropped, 32 of 64 spoken for. The privileged set is HALT and any use of ISP.
+
+## Opcode budget
+
+47 of the 64 opcodes are spoken for as of 2026-10-26: all 47 named by settled sections or reference-tab entries, none proposed, no placeholders, and 17 free; 6x is test-and-modify (TDZ, TDO, TDC), 7x at the top of the space is the system class (XCT, WAIT, SPL), and 47 is held for CMPB. The map is regrouped by first digit: 0 control, 1 move, 2 arithmetic, 3 test and skip and jump, 4 pairs and blocks, 5 memory twins of 2x in 2x's order, packed from 50; in 1x and 4x the low bit is the direction, even toward registers. Assembler aliases (POPJ, RTI, JUMPA, NOP, CAI and every mode-named variant such as ADDI) cost nothing, and so do groups whose aux picks the function (the shifts, the Boolean ops), which take one opcode each. Status: Settled = named by a settled section; Proposed = named by a proposed item; New = first listed here as a placeholder; Dropped = withdrawn, the opcode returned to the pool.
+
+Opcode numbers and per-instruction entries are on the reference tab: Instruction set
+
+| Opcode | Operands | What aux does | Status |
+| --- | --- | --- | --- |
+| MOVE | reg, op | variants: MOVN, MOVM, SWAB, EXCH, MOVEA; two codes spare | Settled |
+| MOVEM | reg, op | variants: SETZM, SETOM, MOVNS; four codes spare | Settled |
+| LDB | reg, op | width 8 or 9, signed, N = skip if nonzero | Settled |
+| STB | reg, op | width 8 or 9; two bits spare | Settled |
+| EXT | word reg (field in reg+1), desc | S = sign-extend, N = skip if nonzero; one bit spare | Settled |
+| DEP | word reg (field in reg+1), desc | free | Settled |
+| PACK (dropped) | reg, op | dropped: 8-bit LDB and STB and the disk controller cover the octet work | Dropped |
+| ADD, SUB, ADC, SBC | reg, op | condition, tested on the result | Settled |
+| MUL, DIV | reg pair, op | variants: IMUL, MULU; IDIV, DIVU, IDIVU | Settled |
+| LSH, ASH, ROT, LSHC, ASHC, ROTC | reg, count | kind picks the mnemonic: LSH, ASH, ROT and the pair forms LSHC, ASHC, ROTC; direction by sign of count; two spare | Settled |
+| AND, IOR, XOR, EQV, ANDCM, ORCM, SETCM | reg, op | function picks the mnemonic: AND, IOR, XOR, EQV, ANDCM, ORCM, SETCM; one spare | Settled |
+| TDN (TRN by mode) | reg, op | condition tested on reg AND op, nothing stored: TDN, TDNE, TDNN, TDNA | Settled |
+| CAM | reg, op | condition, signed; CAI by mode | Settled |
+| CAMU | reg, op | condition, unsigned; CAIU by mode | Settled |
+| SKIP | reg, op | condition; reg code 7 = test without loading | Settled |
+| JUMP | reg, target | condition; aux 4 = JUMPA, aux 0 = NOP | Settled |
+| AOS, SOS | reg, op | condition; reg code 7 = no load | Settled |
+| AOJ, SOJ | reg, target | condition | Settled |
+| JRST | disp12 | none: all 12 bits are the displacement | Settled |
+| JFCL | mask, target | free | Settled |
+| PUSHJ | stack, target | free | Settled |
+| JSP | reg, target | free | Settled |
+| PUSH | stack, mask | ninth mask bit (ST) | Settled |
+| POP | stack, mask | ninth mask bit (ST) | Settled |
+| DATAI, DATAO, CONI, CONO (macros) | reg, device | none: assembler macros over MOVE and MOVEM on the I/O page; the opcode is free | Dropped |
+| SPEC (dropped) | reg | folded into the APR and PI processor devices, reached by the I/O set; the opcode is free again | Dropped |
+| TRAP | n12 | none: 12-bit trap number | Settled |
+| HALT |  |  | Settled |
+| ADDM | reg, op | condition, tested on the new memory value | Settled |
+| ANDM, IORM, XORM, EQVM, ANDCAM, ORCAM, SETCAM | reg, op | function picks the mnemonic; one spare | Settled |
+| DMOVE | reg pair, op | DMOVN at aux 1; six spare | Settled |
+| DMOVEM | reg pair, op | free | Settled |
+| BLT | reg pair, end | BLTB at aux 1; six spare | Settled |
+| DADD, DSUB | reg pair, op pair | condition, tested on the 36-bit result | Settled |
+| SUBM | reg, op | condition, tested on the new memory value | Settled |
+| DMUL | reg pair, op pair | free | Settled |
+| DDIV | reg pair, op pair | result select: DDIV, DMOD, DDIVU, DMODU; four spare | Settled |
+| XCT | addr | PXCT context bits: reads, writes in the user context; exec-only when nonzero | Settled |
+| WAIT | none | none; exec-only | Settled |
+| SPL | level | the level itself; exec-only | Settled |
+| TDZ | reg, op | condition on the bits before clearing; TRZ by mode | Settled |
+| TDO, TDC | reg, op | condition on the bits before setting or complementing; TRO, TRC by mode | Settled |
+
+Three rules keep the budget honest. Every skip family uses aux 0 for "never", so its bare form is the plain operation and no separate opcode is needed. Opcodes whose aux is free (DEP, PUSHJ, JSP, JFCL, DMOVEM, DMUL), and the unused codes under MOVE and MOVEM, are the reserve: each can later host eight variants through aux as an opcode extension before a new opcode is spent. JRST and TRAP consume all 12 field bits and have no reg, mode, idx or aux.
+
+### Naming
+
+PDP-10 vocabulary on a PDP-11 skeleton, settled 2026-10-12. An instruction takes the PDP-10 name wherever one with the same meaning exists (MOVE/MOVEM, LDB, CAM and the condition suffixes, SKIP, JUMP, AOS/SOS, AOJ/SOJ, JRST, PUSHJ, POPJ, JSP, PUSH, POP, LSH/ASH/ROT, the Boolean set, DATAI/DATAO/CONI/CONO, JFCL), the PDP-11 name where only it has one (STB, ADC/SBC, RTI, TRAP, R0–R6, the operand syntax), and a new name only when neither does (the U of CAMU, the N of LDBN, EXT/DEP, PACK). TEST became TDN and SPEC was dropped, both by this rule.
+
+Every operand instruction accepts an I-suffixed alias for the immediate mode (MOVEI, ADDI, CAIL, CAILU): an assembler spelling of mode 2 with idx 7 that costs no opcode.
+
+Six borrowed names keep their spelling with a shifted meaning, accepted knowingly. SUBM is memory ← memory − R, where the PDP-10's was memory ← R − memory. DMUL and DDIV give 36-bit results where the KL10's gave a 72-bit product and took a 72-bit dividend. JRST is the one-word 12-bit relative jump and JUMPA the full-address one, the reverse of the PDP-10's emphasis. ADC and SBC are the two-operand add and subtract with carry, not the PDP-11's single-operand form. RTI is an alias for POP ISP, {ST, PC}, as POPJ is for POP with PC. JFL was renamed JFCL because it already clears the flags it tests, which is what the PDP-10 name says.
+
+## Software targets
+
+These aren't design decisions. They are what the machine should be able to run, and the yardstick for the open questions. No single OS is required: the aim is decisions that stay compatible with several, and Unix gets weight because it is the best-trodden path, with the most code, documentation and history.
+
+### A Unix-like OS
+
+PDP-11 Unix ran each process in 64 KB, and this machine addresses 256K words, so memory is not the limit. C's `char *` is a one-word byte index (see Byte addressing), so every pointer is one word and old code that assumes this ports cleanly. Each process gets up to 128K words of byte-addressable data, about 288 KB, which is generous next to the 64 KB + 64 KB of PDP-11 and Minix 1/2 processes.
+
+### C ABI
+
+The PDP-11's shape in C's terms, with two register arguments. Settled 2026-10-26.
+
+**Types.** `char` is 9 bits, `CHAR_BIT` is 9, `char` is unsigned by default, and everything is sized in chars. The dialect is C89; there is no `long long`.
+
+| Type | Bits | sizeof | Alignment | Held in |
+| --- | --- | --- | --- | --- |
+| char | 9 | 1 | 1 | low 9 bits of a register |
+| short, int | 18 | 2 | 2 | one register |
+| long | 36 | 4 | 2 | a pair, high word in Rn and low in Rn+1, the same order in memory |
+| `char *`, `void *` | 18 | 2 | 2 | byte index, word × 2 + half |
+| other object pointers | 18 | 2 | 2 | word address |
+| function pointers | 18 | 2 | 2 | word address, never converted to `void *` |
+
+These are the PDP-11's numbers, char 1, int 2, long 4, pointer 2, so sizeof-dependent code ports as it stands. A cast between an object pointer and `char *` or `void *` is one shift each way. Division truncates toward zero and the remainder takes the dividend's sign, which is what DIV does, so `/` and `%` are one instruction each; `>>` on a signed value is ASH; overflow wraps and V is ignored. Structs pack chars two per word with everything else word-aligned, are returned through a hidden pointer in R0 with the real arguments shifted by one, and `offsetof` is in bytes.
+
+**Pointer and integer conversions.** A pointer converted to an integer yields its byte index, whatever it points to: `char *` and `void *` already hold one, and an object pointer is shifted left once. An integer converted to a pointer is read as a byte index: it becomes a `char *` or `void *` as it stands and an object pointer by one shift right. Function pointers are the exception and convert as word addresses with no shift, since code may sit above 128K words and nothing indexes bytes through one; small integer constants cast to function pointers, such as SIG\_DFL and SIG\_IGN, are unaffected. The rule makes the integer-address idioms of old Unix and Minix correct as written, `vir_bytes`, `phys_bytes`, `vir2phys`, pointer differences and `(unsigned) p & 1`, at a cost of at most one shift per conversion, and a pointer round-tripped through an integer comes back equal. All of it lives in the compiler's conversion code and nowhere else: no program ever sees a word address as an integer, and nothing outside the compiler needs to know the rule exists. Minix 2's kernel, mm and fs carry about 257 such casts, concentrated in system.c and mm/exec.c, and all of them come out right without a line changed. Settled 2026-10-26.
+
+**Registers.** Every register is an argument register or a callee-saved one, and with seven the count has to be the PDP-11's rather than System V's: four argument registers would leave one survivor across a call, and a loop that calls anything would spill on every iteration.
+
+| Register | Role | Saved by |
+| --- | --- | --- |
+| R0, R1 | arguments 1 and 2; the return value; a `long` in the pair | caller |
+| R2, R3, R4 | callee-saved | callee |
+| R5 | frame pointer; callee-saved when the compiler omits the frame | callee |
+| R6 | stack pointer; PUSHJ pushes the return address here | balanced |
+
+Arguments beyond the second go on the stack right to left, so the third is at the lowest address, and the caller pops them after the call. A `long` argument takes R0:R1 whole; one that does not fit in the registers left goes to the stack whole, never split. Pairs are sequential, since MUL and DIV take any Rn with Rn+1. For a call to a variadic function the caller pushes two empty words after the stack arguments, directly above the return PC, and the callee stores R0 and R1 into them in its prologue; every parameter then has a home in order from 2(R5), and va\_arg walks one contiguous list. C89 requires the prototype with its ellipsis in scope at every such call, so the caller always knows; a long first parameter fills both slots, as it fills R0:R1. The frame below the arguments is the non-variadic one shifted by two words. A va\_list is a word pointer, never a char\* or void\*: every argument occupies whole words, so va\_arg steps by the argument's size in words and reads the word it reaches, and the compiler's stdarg code never converts between a byte index and a word address. A byte-index va\_list would need a shift at every va\_arg, and the generic form that reuses the pointer value under the argument's type would read the wrong word. The Forth uses R5 as its data stack and R4 as IP; those are that program's conventions, not the ABI's.
+
+```
+variadic callee after prologue:    non-variadic:
+  0(R5) saved R5                     0(R5) saved R5
+  1(R5) return PC                    1(R5) return PC
+  2(R5) parameter 1, stored from R0  2(R5) argument 3
+  3(R5) parameter 2, stored from R1  3(R5) argument 4
+  4(R5) argument 3, pushed by caller
+  5(R5) argument 4
+```
+
+**The frame.** Pre-decrement push, R5 pointing at the saved registers:
+
+```
+        3(R5)   third argument          ; and up
+        2(R5)   return address          ; pushed by PUSHJ
+        1(R5)   saved R5
+        0(R5)   saved R4                ; R5 points here
+       -1(R5)   first local             ; and down, R6 at the bottom
+```
+
+```
+f:      PUSH    R6, {R4, R5}        ; the callee-saved registers f uses
+        MOVE    R5, R6              ; frame pointer
+        SUBI    R6, 3               ; three locals
+        ...
+        MOVE    R0, 3(R5)           ; the third argument
+        ...
+        MOVE    R6, R5              ; drop locals
+        POP     R6, {R4, R5, PC}    ; restore and return
+
+        PUSHJ   R6, f               ; the call
+        ADDI    R6, 2               ; caller pops two stack arguments
+```
+
+A leaf that uses only R0 and R1 is a body and a POPJ. No alignment rule beyond words. No red zone: interrupts never touch the user stack, since they use ISP, but a signal delivered by the OS might. The frame pointer is kept by default for DDT's stack traces and omitted where the compiler can prove it unneeded.
+
+**What the ABI does not decide** is where text and data go. The compiler emits them as separate sections and the linker places them: text at 400000 and data at 0 for a user process under an OS, both at physical addresses for a standalone or ROM program in exec mode. Same object code, two link maps.
+
+### C compiler
+
+Settled 2026-10-27: the C compiler for the Minix port is pcc, the Portable C Compiler, with a J18 back end. cl-compiler continues as the learning thread and is not on the port's critical path; the back end's shapes are expected to feed ideas back into it.
+
+**Why pcc.** Its front end and middle pass already accept the whole Minix 2 tree: K&R definitions with register parameters, unions, enums, brace initializers, function-pointer tables, stdarg. Word addressing is a front-end feature, not a retrofit: `WORD_ADDRESSED` routes pointer scaling through the target, `offcon` and the byte-pointer conversion templates carry the char\*/void\* rule, and `CHAR_UNSIGNED` is a one-line switch. Its PDP-10 target, the only word-addressed one, had drifted; revived in a scratch copy on 2026-10-26 (patch at \~/src/pcc-pdp10-revival.diff, six files, +488/-147), it compiles 407 of 419 Minix files across kernel, mm, fs, inet and the lib subset; the rest are floating point, which NOFLOAT removes, and source issues identical on the pdp11 target. lcc was the alternative and hardwires eight bits per byte in some twenty places of its front end.
+
+**What the back end is.** One case line in configure.ac and a directory arch/j18 of six files, about 3,000 lines, structured on pdp11 (the healthy small-register target) with the word-addressed pieces taken from the patched pdp10:
+
+- macdefs.h: this section transcribed. Sizes char 9, short 18, int 18, long 36, pointer 18; `CHAR_UNSIGNED`, `WORD_ADDRESSED`; registers R0–R6 with R5 as FPREG, R6 as STKREG, R2–R4 callee-saved, sequential pairs for long; limits and alignments.
+- code.c: the ABI. bfcode moves the two register arguments to temporaries and places stack parameters from 2(R5); a variadic callee takes every parameter from the stack slots. funcode loads R0 and R1, pushes the rest right to left, and reserves the two empty words before a variadic call. efcode handles struct return. The stdarg builtins use a word-pointer va\_list.
+- local.c: clocal (parameters and automatics onto the frame, pointer conversions per the pointer rule), offcon, ninval for initialized data with byte-index constants for char\* and void\*, myp2tree.
+- local2.c: prologue and epilogue, the operand printer for X(R), @X(R), #X and @#X, and the helpers the templates name by letter: byte and halfword access, struct copy by BLT, call cleanup.
+- order.c: offstar and notoff. A byte index with a displacement is a legal operand on J18, since LDB and STB take an indexed operand, so this is simpler than the PDP-10's byte pointers.
+- table.c: 150 to 200 templates, each a tree pattern, operand shapes and types, register needs, and the assembly text. Most are one instruction. A missing one is reported as "Cannot generate code" naming the node, which is the work list.
+
+**Order of work.** macdefs.h and the register table first: the compiler then builds and starts complaining. Then leaf loads and moves, arithmetic, compare and branch, calls, and the conversions; the Minix tree is the test, a count that goes up. Output is assembly for the J18 assembler; the object format and a linker are still open.
+
+**Where the ABI reaches into the compiler.** Three places, each now with a named home in the back end: pointer conversions (clocal and the PCONV templates), the variadic slots (funcode and bfcode), and the word-pointer va\_list (the builtins). Everything else is ordinary C89 that any target needs.
+
+### Other systems: ITS and friends
+
+An ITS-like system is just as legitimate, and in some ways a better fit. It has no C compiler as a target, so the `char *` decisions simply go unused, at no cost. Systems built on assembler, BCPL, Lisp or Forth think in words and touch bytes only when they choose to. ITS also used DDT as its command interpreter, so DDT in ROM becomes the start of the user interface, not just a fallback debugger. Its job tree, word-oriented files and SIXBIT names suit an 18-bit word, and packed SIXBIT is already EXT/DEP work.
+
+### TLS and the web
+
+TLS is slow but usable: a handshake should take seconds, not hours. Published X25519 key exchange on 8- and 16-bit microcontrollers takes roughly 5–15 million cycles, which is about a second at 10 MHz. Checking a certificate chain adds a few seconds. ChaCha20-Poly1305 for bulk data needs only adds, rotates and XORs, and should run at tens of KB/s. What it relies on:
+
+- **MUL gives the full 36-bit product** in a register pair. This matters most for public-key speed; without it the figures above get several times worse.
+- **ADC/SBC** for bignum carry chains, already settled. 16-bit limbs in 18-bit words leave 2 spare bits, so a multiply-accumulate loop can defer carry propagation.
+- **An entropy source** for key generation, part of the I/O design.
+- **Constant-time MUL and branches**, if side channels matter.
+
+### CF and IDE storage
+
+The SBC6120 has it easy, because 3 bytes are exactly 2 twelve-bit words. Here, 18-bit words and 8-bit bytes only line up every 72 bits: 9 bytes = 4 words, and 9 sectors (4,608 bytes) = 2,048 words exactly. There are three ways to store data:
+
+| Packing | Waste | Holds 18-bit words? | Cost |
+| --- | --- | --- | --- |
+| Dense: 9 bytes per 4 words, 2,048-word blocks of 9 sectors | none | yes | a shift gearbox, best placed in the FPGA disk controller so DATAI returns whole words |
+| 3 bytes per word, 6 bits used of each | 25% | yes | simplest, no gearbox |
+| One octet per 9-bit byte, via 8-bit LDB and STB | 11% | no, only 16 of 18 bits | interchange with FAT and PC files |
+
+The third option can't hold executables or any full 18-bit data, so a native filesystem needs one of the first two. Settled 2026-10-25: the dense format for the native filesystem, with one multi-sector read per block, and octet-per-byte for foreign files. The packing happens in the disk controller: its block in the I/O page carries a DMA address and a word count, it reads nine sectors and writes 2,048 whole words, and software never sees octets. Settled 2026-10-26.
+
+Dense layout, the SBC6120 trick at a different ratio. Each 9-bit byte is an octet plus a ninth bit (bit 17 or bit 8). A group of 4 words is written as its 8 octets in order, then a ninth byte gathering the 8 ninth bits. For each word, in order: set aside the left half's top bit and write its low 8 bits as a byte, then do the same with the right half. The set-aside bits fill the ninth byte from the left, so its first two bits belong to the first word, the next two to the second, and so on. Built from the bottom, that is a shift left by 2 and an add of each word's pair, in word order. Nothing ever straddles a byte boundary: the octets are what an 8-bit STB already produces, and only the gathered byte needs shifts. Settled 2026-10-25.
+
+### Firmware: Forth and DDT in ROM
+
+The boot ROM is a Forth system, in the tradition of Sun's OpenBoot, and the ISA already suits it:
+
+- **Stacks by convention.** R6 is the return stack and R5 the data stack, as the ABI already says.
+- **One-instruction NEXT.** With R4 as the interpreter pointer, direct-threaded NEXT is `JUMPA @(R4)+`, mode 3, the same trick PDP-11 Forths used with `JMP @(IP)+`.
+- **Strings and I/O.** `LDBN` and `(R)+` give tight string loops, and DATAI/DATAO reach the console UART and the CF card directly.
+
+DDT also lives in ROM, so a debugger is there even when storage is broken, much as the PDP-10 always kept DDT close at hand. A few thousand words for DDT plus Forth is a small ROM. From the Forth prompt you can examine and deposit memory, enter DDT, or read a boot block (one 2,048-word block, nine sectors) to start an operating system. Settled 2026-10-26.
+
+What the ROM is, and is not. The Forth is a machine Forth, not an ANS system: about seventy words, the inner interpreter with DOES>, the outer interpreter, the defining words, one wordlist, single-precision arithmetic on the native MUL and DIV, `BEGIN UNTIL` and `IF ELSE THEN` for control, a block read from CF, and `.` `.S` `WORDS` `DUMP` because a monitor without them is not one. Pictured numeric output, the mixed-precision division tower, DO loops, vocabularies, MARKER and file words are left out; anyone who wants them defines them. The estimate is about 1,100 words for the Forth, so Forth plus DDT fit in the 4K ROM with room. The opcode table lives in ROM because the DDT disassembler needs it, and ROM DDT deposits octal. The inline assembler is not in ROM: it is pure Forth over that table, `OP`, `FLUSH` and the mode words, and loads from a block or is typed in. The editor and anything larger are loadable too.
+
+This is the design's scaling thesis in one image. The ROM is the same in every instantiation. The smallest is a C emulator on a microcontroller such as a Raspberry Pi Pico 2, with the ROM image and a few tens of K words, meant as an appliance that is programmable at the prompt even when no other software exists and never meant to boot an operating system. The largest is an FPGA with the full 256K words, CF storage and a terminal, where the same ROM reads a boot block and hands the machine to a kernel. Between them, a machine Forth with a loadable assembler covers the appliance case without pretending to be the operating system case: if a program needs the assembler's speed, that is the sign it wants an OS underneath it.
+
+Placement: the ROM sits low in memory, and the PC resets to 0 and runs straight on from there, as on the Z80. ROM and ISP stay apart, because ISP resets to 0 too and its first push wraps to the top word. The kernel runs unrelocated, so it still sees the ROM and DDT stays reachable after boot. User processes are relocated and have their own address 0. Settled 2026-10-25.
+
+Two DDTs, as on the PDP-10. The ROM copy is the executive DDT, like TOPS-10's EDDT: it runs in kernel mode and is entered from the console or by a privileged kernel call, so it can examine the whole machine. A user program gets its own DDT in its own address space, debugging only that process. The OS can load it by copying the ROM image into the process, so no separate disk copy is needed. Console entry is the level-7 interrupt (see Interrupts and traps); the user DDT runs in the process's own segments, and a breakpoint in a shared write-protected high segment needs the OS to give that process a private copy first, as TOPS-10's SETUWP did. Settled 2026-10-26.
+
+Vectors: fixed two-word slots in low ROM, one per interrupt level and trap, as the KA10 kept fixed low-core slots. An interrupt pushes ST and PC to ISP and jumps to its slot. Each slot holds `JUMPA @VEC+n`, relative deferred (mode 7, idx = PC), which jumps to the handler address in word n of a RAM table the OS fills in. The OS owns its handlers at the cost of one extra memory reference per interrupt. Seven levels and the 40–77 slot map are in Interrupts and traps. Settled 2026-10-25.
+
+## Open questions
+
+- [x] Byte addressing: settled 2026-10-25 as B, with a one-word `char *` and byte data in the low 128K words of each process.
+- [x] Bit numbering: settled 0 = LSB on 2026-10-11.
+- [x] Register map: settled 2026-10-11 as R0–R6 general, PC and ISP dedicated.
+- [x] Skip length: settled 2026-10-11, a taken skip advances by the decoded length of the next instruction.
+- [x] Unsigned compares: settled 2026-10-11 as CAMU, one opcode, U after the condition (CAMLU, CAILU).
+- [x] Result-skips: settled 2026-10-25 on ADD, SUB, ADC and SBC only.
+- [x] LDB spare aux bit: skip if nonzero, LDBN. Settled 2026-10-11.
+- [x] Operand order: reg first always; MOVEM and STB give the store direction. Settled 2026-10-11.
+- [x] EXT/DEP: settled 2026-10-25 as register field operations on a register pair, with the descriptor as the operand: p in bits 11–6 and s in bits 5–0, so stepping past the last field goes negative.
+- [x] Interrupt and trap vectors: settled 2026-10-25 as fixed low ROM slots, each jumping indirect through a RAM table. Level count and slot map settled 2026-10-26: seven levels, slots at 40–77 octal (see Interrupts and traps).
+- [x] Native disk format: settled 2026-10-25 as the dense layout, 9 bytes per 4 words in 2,048-word blocks, with octet-per-byte for foreign files. Packing in the disk controller by DMA, settled 2026-10-26.
+- [x] MUL and DIV: settled 2026-10-26, 36-bit product and dividend in a register pair, PDP-10 shape. The entropy source moves to the I/O design.
+- [ ] Lisp type tagging (raised 2026-10-27): an 18-bit pointer fills an 18-bit word, so a Lisp must choose where types live. Options: BIBOP, type by address range as MacLisp did, leaving fixnums and pointers full width and untagged, which suits the segmented space; low-bit tags from alignment, since a two-word cons leaves bit 0 free, giving 17-bit immediate fixnums and matching the flavour of the C pointer rule (byte index one bit wider than a word address); or boxing everything, as the 4K PDP-1 Lisp did. Not urgent: a cons is two words, CAR and CDR are one MOVE each, and 128K data words hold 64K conses, a KA10-scale Lisp. Decide before a Lisp runtime is written, since the garbage collector and the C ABI's pointer conversions both depend on it.
+
+Not yet discussed: interrupts and traps, I/O, privilege modes.
+
+## Decision log
+
+| Date | Decision |
+| --- | --- |
+| 2026-10-27 | C compiler for the Minix port settled: pcc with a J18 back end (arch/j18, six files, \~3,000 lines on the pdp11 pattern with the word-addressed pieces from the revived pdp10 target). cl-compiler continues as the learning thread, off the critical path, and is expected to take ideas from the back end. Grounds: pcc's front end accepts the whole Minix tree and carries word addressing by design; the revived pdp10 target compiles 407 of 419 Minix files; lcc hardwires 8-bit bytes. New C compiler subsection under the C ABI records what the back end is and the order of work. |
+| 2026-10-26 | va\_list is a word pointer. Arguments occupy whole words, va\_arg steps in words and reads the word it reaches, and stdarg never converts between byte index and word address. Found by reviving pcc's PDP-10 target against Minix 2 (407 of 419 files compile): pcc's generic va\_arg reuses a void\* va\_list under the argument's pointer type, which works on the PDP-10 only because indexing ignores the byte-pointer bits; under the J18 pointer rule, where void\* is a byte index and object pointers are word addresses, it would read the wrong word. A J18 pcc target therefore defines va\_list as a word pointer or supplies its own stdarg builtins, as the PDP-10 patch does. Third and last place where the ABI reaches into compiler semantics, after the pointer rule and the variadic slots. |
+| 2026-10-26 | Variadic calls amended: the caller reserves two empty words above the return PC for every call to a variadic function, and the callee stores R0 and R1 into them, so the parameter list is one contiguous run from 2(R5) and va\_arg walks it with no hop over the saved PC and R5. The earlier wording (callee spills into its own frame just below the stack arguments) could not be contiguous because the return PC and saved R5 sit between. Found while sizing cl-compiler for Minix: the kernel printf in lib/syslib/kprintf.c, stdio, and execl are variadic, so stdarg is required. With the pointer rule, this is the second of only two places where the ABI reaches into the compiler's semantics. |
+| 2026-10-26 | ISA table written in \~/src/j18 (isa/table.lisp): one entry per opcode with format, operand width, target flag, reg rule, aux kind with its names, and the immediate rule; one composer spells every mnemonic and the assembler's parser is built from it, so the two cannot drift. A generated listing (doc/mnemonics.md) shows every legal spelling by opcode and aux for checking by eye. EXCHI and MOVEAI, the two I-forms the rule would spell for instructions that always trap, are rejected by name in the assembler and left out of the table: 360 spellings. |
+| 2026-10-26 | Assembler operand syntax settled in the reference tab's conventions: PDP-11 operand notation under PDP-10 mnemonics (Rn, (Rn), (Rn)+, @(Rn)+, -(Rn), @-(Rn), X(Rn), @X(Rn); with the PC: #X immediate, @#X absolute, bare X relative, @X relative deferred), @ always one level of deferral. The I suffix is sugar for #, so MOVEI R1, @1000 is MOVE R1, @#1000 and loads the word at 1000, as the spelling does on a PDP-10; an I-form takes a bare expression with optional @ and nothing else, and the DDT never disassembles to an I-form. Emulator: the operand evaluator is a fall-through series over mode and idx, PC cases first, each clause headed by its octal digits and an assembly example; a pure instruction-length function sits beside it in the ISA, and a test checks the two agree. |
+| 2026-10-26 | NIC DMA contract settled: descriptor rings of buffer word address plus octet count; a frame in memory is one octet per 9-bit byte with bit 8 clear, octet 0 in the left half of the first word, odd-length frames zero-padded in the last right half; transmit ignores bit 8; buffers in the low 128K words. Header structs then overlay frames at wire offsets, ntohs/htons and ntohl/htonl become 9-to-8 half repacks, the checksum sums repacked words, and 8-bit STB builds frames directly. Emulator backs the device with a host TAP. Ethernet is the interface; SLIP via Minix's psip port and slip command stays as a free bring-up path, not a destination. |
+| 2026-10-26 | Pointer and integer conversions settled in the C ABI: pointer to integer yields the byte index for every data pointer (object pointers shifted left once, char \* and void \* as they stand); integer to pointer reads a byte index (one shift right for an object pointer); function pointers convert as word addresses, no shift. One shift at most per conversion, round trips exact, and the rule is confined to the compiler's conversion code. Motivated by the Minix 2 study (\~/src/minix2): the \~257 vir\_bytes and phys\_bytes casts in kernel, mm and fs, and inet's byte-offset buffer accounting, are correct unchanged under it. |
+| 2026-10-26 | The architecture is named J18, after James Bowman's J1 in spirit, not in ISA. Code at \~/src/j18 (Common Lisp; isa/, asm/, emu/, rom/, tests/), with both tabs exported to doc/. Processor state model fixed for the emulator: execution state is one of running, halted, waiting (running and waiting take any interrupt above PRI, halted only level 7); the PI device holds a request mask and an enable mask besides ISP, a level interrupting when requested, enabled and above PRI; the APR device holds LBASE, LLIM, HBASE, HLIM, the protect bit, and the fault address and kind (fetch, read, write, protected); an instruction counter serves the clock and single-step. XCT depth and the PXCT context bits are per-instruction, not state. |
+| 2026-10-26 | TDO at 61 and TDC at 62 settled, completing the PDP-10 test family with TDN and TDZ: test the selected bits, then set or complement them; TRO and TRC immediates. TDO with TDZ is a lock. No held slots remain. Budget 47 of 64, 17 free; about 370 spellable mnemonics. |
+| 2026-10-26 | 5x compacted: Boolean to memory moves from 56 to 52 so the three memory twins are contiguous at 50–52 and no live opcode sits in a row of trapping ones. The same-low-digit rule is dropped for the simpler one: 5x is 2x's twins in 2x's order. |
+| 2026-10-26 | System class moved to the top of the space: XCT 70, WAIT 71, SPL 72, so both high bits set means a system instruction. Test-and-modify moves to 6x: TDZ 60, 61/62 held for TDO/TDC. |
+| 2026-10-26 | After a sweep of the PDP-10 and PDP-11 catalogues: WAIT at 61 and SPL at 62 (exec-only; the PDP-11's wait-for-interrupt and set-priority-level), TDZ at 70 opening 7x test-and-modify with 71/72 held for TDO/TDC, DMOVN under DMOVE's aux 1, and MOVEA under PXCT defined as MAP (physical address of a checked user operand). CMPB held for 47. RESET to be a bit in the APR block, not an opcode. Declined with reasons: hardware floating point, decimal, the remaining Booleans, JFFO, the B forms, SMP primitives, LINK/UNLK, and a branch family. Budget 45 of 64, 19 free. |
+| 2026-10-26 | XCT at 60 opens the 6x system class. aux bits select the user context for the executed instruction's operand reads and writes (PXCT, the KL10's previous-context execute), exec-only when nonzero; aux 0 is plain XCT. Skips skip past the XCT, nesting limited to four, traps under it record the executed address in APR. PXCT over MOVE and BLT becomes the kernel's hardware-checked path to user memory, copyin and copyout in one instruction; the hand method stays as fallback. Budget 42 of 64, 22 free. |
+| 2026-10-26 | DMUL at 45 and DDIV at 46 in the C shape, not the KL10's: pair × pair to the low 36 bits, and pair ÷ pair with aux selecting quotient, remainder or their unsigned forms (DDIV, DMOD, DDIVU, DMODU), so no four-register quad. Names kept with the shift accepted; the borrowed-name list is now six. Budget 41 of 64, 23 free; 4x full except 47. |
+| 2026-10-26 | SUBM added at 51 with the sane meaning, memory ← memory − R, the PDP-10's spelling kept with a shifted meaning (joining JRST, ADC/SBC, RTI on that list). Flag writer; result-skip aux. Nine flag writers. Budget 39 of 64, 25 free. |
+| 2026-10-26 | Opcode map regrouped: PUSH and POP swapped to 17 and 16 so the low bit of every 1x opcode is the direction (even to registers); 4x is pairs and blocks (40 DMOVE, 41 DMOVEM, 42 BLT, 43 DADD, 44 DSUB); 5x holds the memory twins of 2x at the same low digit (50 ADDM, 56 Boolean to memory). Added DADD and DSUB (KL10 names, flag writers, result-skip aux), making eight flag writers. IMUL, MULU, IDIV, DIVU and IDIVU defined under MUL and DIV's aux. SETZ and SETO as assembler aliases for SETZM and SETOM in mode 0. XCT left undecided. Budget 38 of 64, 26 free. |
+| 2026-10-26 | Five opcodes added at 40–44 on the reference tab: ADDM (sixth flag writer, result-skip aux), the Boolean-to-memory group in the PDP-10's CA forms (ANDM, IORM, XORM, EQVM, ANDCAM, ORCAM, SETCAM; IORM/ANDCAM are BIS/BIC on a CSR), DMOVE and DMOVEM (pair moves, auto-step by two, immediate traps), and BLT (ascending, interruptible, fill trick defined, BLTB byte form at aux 1). MOVEA added under MOVE aux 5 as the LEA. Halfword moves declined: the byte instructions are the halfword instructions here. SUBM, ADCM, SBCM and the B forms declined. Budget 36 of 64, 28 free. |
+| 2026-10-26 | Test, skip and jump class entries settled on the reference tab: CAM/CAMU compare R against op; SKIP loads R whether or not it skips, reg 7 tests alone; TDN as settled; AOS/SOS step memory and skip, mode 0 steps a register; AOJ/SOJ step R and jump under the jump-target rule. No operand fetch is short-circuited. The Instruction set tab is complete: map, conventions and all four classes. |
+| 2026-10-26 | Arithmetic class entries settled on the reference tab. ADD/SUB/ADC/SBC with the result-skip table and the C-as-borrow rule. MUL and DIV as settled, aux reserved for MULU/IMUL and DIVU/IDIV. Boolean group numbered: AND, IOR, XOR, EQV, ANDCM, ORCM, SETCM, complement on the operand side, one spare. Shifts: LSH, ASH, ROT and the pair forms LSHC, ASHC, ROTC; count is the operand's signed value, positive left; counts at or past the width saturate, rotates wrap; constant counts need the I form, and the assembler warns on a bare absolute count. |
+| 2026-10-26 | SIXBIT names settled: PDP-10 encoding (ASCII minus 040), three per word at positions 12, 6, 0, space-padded, fixed length so a six-character name is two words compared with two CAMs. Names only; text is 9-bit ASCII. Squoze and RADIX-50 declined: no gain over three in 18 and a multiply per character. Unpack/pack idioms recorded with the register-planning rule that EXT's field lands in R+1. |
+| 2026-10-26 | Move class entries settled on the reference tab. MOVE aux: MOVN, MOVM, SWAB (the PDP-11 name, since the halves are bytes and MOVS would promise address halves), EXCH. MOVEM aux: SETZM, SETOM, MOVNS (a self op on the AOS/SOS reg rule, reg 7 = no load). LDB's eight codes spelled LDB/LDB8/LDBS/LDB8S and their N forms; STB8; EXT/EXTS/EXTN/EXTSN; descriptor with high bits or p+s over 18 traps. PUSH/POP: empty mask is a no-op, own bit traps, entry frame leaves PC at 0(ISP) and ST at 1(ISP). Stores to an immediate trap. Corrected the trap listing's saved-PC offset to (ISP). |
+| 2026-10-26 | Control class entries settled on the reference tab: HALT takes a 12-bit halt code, is privileged, and under the emulator suspends the cycle loop rather than exiting; TRAP legal in both modes; JRST ±4K from the next instruction; JFCL clears the masked flags always and jumps if any was set, reg 7 = mask 7; JSP saves the address after the whole instruction; PUSHJ evaluates the target before the push; POPJ its mirror with no check on the popped address; JUMPA = aux 4, NOP = 070100. Jump targets: mode 0 and immediate trap, the PDP-11 JMP rule. |
+| 2026-10-26 | Instruction-set conventions settled on the reference tab: flags written by exactly five instructions (C and V by ADD/SUB/ADC/SBC, ND by DIV), C after subtract is the borrow; reset ST has PRI 7; reg 7 and idx 7 defaults; PC-relative and JRST measured from the next instruction; LDB/STB on a word operand use its low byte; operand side effects precede the result write; reserved aux or reg encodings trap; opcodes 40–77 unassigned and trapping until claimed, not permanently illegal. |
+| 2026-10-26 | Opcode map settled on the new Instruction set tab: first octal digit is the class (0 control, 1 move, 2 arithmetic, 3 test/skip/jump), second is the instruction; 00 illegal so zeroed memory traps; 40–77 one contiguous reserve. Per-instruction entries (operation, aux, flags, traps, corner cases), the flag rules, reset state and the four placeholder definitions are the next session's work, written together with the emulator's opcode table. |
+| 2026-10-26 | Disk packing settled in the controller: DMA address and count in its I/O block, nine sectors in, 2,048 whole words out. Two DDTs settled: executive DDT in ROM entered at level 7 or by kernel call; user DDT copied from ROM into the process, breakpoints in shared code need a private copy. No open items remain in the doc. |
+| 2026-10-26 | TEST adopted as TDN, the PDP-10 test-direct family: AND reg with op, skip on the aux condition, nothing stored; TDN, TDNE, TDNN, TDNA by name, TRNE etc. as the immediate aliases. PACK dropped: 8-bit LDB/STB and the controller-side dense packing cover the octet work. Budget 31 of 64, 33 free, no proposals outstanding. |
+| 2026-10-26 | C ABI settled: char 9 bits unsigned, int 18, long 36 in a pair (high in Rn), pointers 18 with char\*/void\* as byte index; sizeof char 1, int 2, long 4, pointer 2, the PDP-11's numbers; C89, no long long. Two register arguments in R0 and R1, return in R0 or R0:R1, R2–R4 callee-saved, R5 frame pointer (omittable), R6 stack; rest of the arguments on the stack right to left, caller pops; varargs spilled by the callee. Four register arguments declined: with seven registers it would leave one survivor across a call. Text and data placement left to the linker: two-segment map under an OS, physical for standalone. |
+| 2026-10-26 | Firmware settled: ROM is a machine Forth (about seventy words, \~1,100 words of code, DOES> kept, ANS extras left out) plus DDT with the opcode table, in 4K. The inline assembler, the editor and anything larger are loadable, not in ROM; ROM DDT deposits octal. Scaling thesis recorded: one ROM image from a Pico 2 emulator appliance that never boots an OS up to the full FPGA machine that does. |
+| 2026-10-26 | I/O model settled: memory-mapped, 4K-word page at 10000–17777 just above the ROM, placed low so the stacks and ISP's wrap never border a device. 16-word blocks, CSR at word 0 (READY bit 17, ERROR 16, interrupt enable 6, level in 0–2), data at word 1, non-destructive reads. APR and PI are the top two blocks; ISP is PI's data word. DATAI/DATAO/CONI/CONO kept as reg-first macros over MOVE and MOVEM. UIO dropped from ST (bit 13 spare); user I/O is a mapping. I/O opcode dropped: 32 of 64, 32 free. ROM fixed at 4K words for a machine Forth plus DDT; the page moves to 20000 if 8K is ever needed. |
+| 2026-10-26 | Protection settled: two segments split at bit 17 (low = byte-addressable data, high = code, write-protectable and shareable), word-granular base and limit, checked and relocated in user mode only, exec mode unrelocated. Traps on limit, protected write, carry-out, privileged instruction, any user use of ISP. Faults not restartable; stack growth by system call. Kernel reaches user space by base and limit from APR. SPEC dropped: processor state lives in the APR and PI devices via DATAI/DATAO/CONI/CONO, exec-only even under UIO; ISP per process through PI. Budget 33 of 64, 31 free. |
+| 2026-10-26 | Interrupts and traps settled. Seven levels, 7 highest (PDP-11 sense), a request at or below PRI held off. Slots per level, device-to-level by CONO with hardware defaults (console 7, clock 6, disk 5, UART 4). Slot map in the PDP-10's low-core style: TRAP at 40, levels 1–7 at 42–57, illegal 60, privileged 62, bounds 64, trace 66, 70–77 spare. Entry pushes ST and PC, clears U and T, sets PRI for interrupts only; interrupts taken between instructions. TRAP number read back from the instruction. Device-supplied vectors declined. Console key at level 7 enters the executive DDT. |
+| 2026-10-26 | Status word settled. Right byte is the user's: C, V, ND at bits 0–2 matching JFCL's mask, T (trace) at bit 3, rest spare. Left byte is the kernel's: U (user mode) at 9, PRI (interrupt priority 0–7) at 10–12, UIO at 13, rest spare. A user-mode POP or RTI of ST loads only the right byte. Priority lives in ST, PDP-11 style, so RTI dismisses a level for free; traps leave PRI unchanged. ND replaces V as DIV's error flag, superseding today's MUL/DIV entry on that point. |
+| 2026-10-26 | MUL and DIV settled on a register pair in the PDP-10 shape: MUL leaves the 36-bit product high in reg, low in reg+1; DIV takes the 36-bit dividend from the pair, quotient to reg, remainder to reg+1. Divide by zero or quotient overflow sets sticky V and leaves the pair unchanged. The full product is one DSP slice on a 7-series, so it costs nothing. aux stays free; MULU/DIVU and IMUL/IDIV are the first candidates for it. Entropy source moved to the I/O design. |
+| 2026-10-26 | External memory restated as a lane-alignment rule: no chip may span bit 9. Candidates: FPGA block RAM (natively ×18, a 100T holds the whole space), the 18 Mbit ×18 sync SRAM, two ×16 async SRAMs one per halfword, or four ×8 DIPs at 8+1. The three-×8 6-bit layout is out. Still proposed. Housekeeping: five settled open-question items ticked. |
+| 2026-10-25 | EXT/DEP recast as register field operations. reg holds the word and reg+1 the field; the operand is the descriptor (p in bits 11–6, s in bits 5–0, octal pp ss), usually immediate. EXT's aux gives EXTS (sign-extend) and EXTN (skip if nonzero). This replaces the descriptor register named by aux, which spent a register on what is nearly always a constant. |
+| 2026-10-25 | Tidy-up: the mode + idx operand specifier, index 0 as an ordinary register, and the aux skip-condition field promoted from proposed to settled. Native disk format settled as the dense layout. Opcode budget recounted: 34 of 64 (24 settled, 2 proposed, 8 placeholders), 30 free. |
+| 2026-10-25 | Result-skips on ADD, SUB, ADC and SBC: aux holds a condition tested on the result, so any step size can skip, not just AOS/AOJ's 1. The Boolean ops and shifts keep aux as their function select. The four arithmetic ops leave the aux reserve, which now covers MOVE, MOVEM, MUL, DIV, PUSHJ, JSP and JFCL. |
+| 2026-10-25 | ROM low in memory with Forth and DDT; PC resets to 0 and runs linearly, Z80 style. Interrupt and trap vectors are fixed two-word ROM slots, each JUMPA @VEC+n through a RAM table the OS fills. The kernel runs unrelocated, so DDT stays reachable after boot. |
+| 2026-10-25 | Byte addressing settled as B. C's char \* is one word, word address × 2 + half, the same byte index LDB takes in idx; byte data lives in the low 128K words of each process. Fat pointers rejected as the default: no base + byte-register mode, and void \*, malloc and memcpy would all turn fat. |
+| 2026-10-12 | Naming rule: PDP-10 vocabulary on a PDP-11 skeleton. PDP-10 name where one with the same meaning exists, PDP-11 name where only it has one, new name only when neither does. Applied: JFL renamed JFCL (it already clears the flags it tests); SHIFT spelled LSH/ASH/ROT; BOOL spelled as its seven PDP-10 names; IO spelled DATAI/DATAO/CONI/CONO; every operand instruction gets an I-suffixed immediate alias. JRST, ADC/SBC, RTI kept with their shifted meanings. ST left as is; PS considered and not taken up. |
+| 2026-10-11 | Unsigned compares: CAMU, one opcode, same aux condition table as CAM, CAIU by mode. Mnemonics put U after the condition: CAMLU, CAMLEU, CAMGU, CAMGEU, CAILU and so on. SKIP, JUMP, AOS/SOS and AOJ/SOJ stay signed only. Software sign flip and carry-flag sequences rejected as two to four instructions per pointer compare. Opcode budget 35 of 64 unchanged, CAMU moves from proposed to settled. |
+| 2026-10-11 | Skip length: a taken skip reads the next instruction's first word and advances by its length (2 when an operand specifier has mode 6 or 7, or idx 7 with mode 2 or 3; else 1). One extra fetch on a taken skip. Any instruction may follow a skip. |
+| 2026-10-11 | Mask layout: bit n = Rn, bit 7 = PC, bit 8 = ST. PUSH stores in descending bit order, POP loads in ascending order. Interrupt entry order changed to ST then PC (was PC then ST, 2026-10-04) so the hardware frame equals PUSH ISP, {ST, PC} and one POP restores and returns. |
+| 2026-10-11 | PSH and PUL renamed PUSH and POP. The mask is the operand and a single register is a one-bit mask, so the PDP-10 spellings PUSH R6, R0 and POP R6, R0 are the same opcodes. POPJ is POP with only the PC bit; RTI is POP ISP, {ST, PC}. |
+| 2026-10-11 | LDBN: the spare LDB aux bit means skip if the loaded byte is nonzero. Operand order: the register operand is always written first and the mnemonic gives the direction; MOVE loads, MOVEM stores, LDB loads, STB stores, DEP deposits into its operand. |
+| 2026-10-11 | Stacks grow downward (pre-decrement push, post-increment pull). Mask is 8 bits plus a ninth for ST; push order PC, R6 … R0, ST. ISP resets to 0 and wraps to the top of memory; no stack has a fixed address otherwise. Interrupt pushes PC then ST; RTI = PUL ISP, {ST, PC}. R6 return stack, R5 second stack by convention. Overflow left to protection. |
+| 2026-10-11 | Calls: PUSHJ and JSP are opcodes; POPJ, PUSH and POP are aliases over PUL and PSH masks. Skip return is AOS (R6) then POPJ, unchanged; no return-and-skip opcode. JRST is a one-word PC-relative jump with a 12-bit displacement, always one word; JUMPA is the long form. |
+| 2026-10-11 | Register map: seven general registers R0–R6; PC and ISP dedicated, outside the file. idx code 7 denotes the PC in operand specifiers (modes 0, 1, 4, 5 with it trap); reg code 7 names ISP in stack instructions and is reserved elsewhere. No data instruction writes the PC. |
+| 2026-10-11 | Byte width: LDB/STB take 8 or 9 bits, signed or unsigned, in two aux bits; an 8-bit store clears bit 8. Widths 6 and 7 dropped. EXT/DEP take p and s from a descriptor register named by aux; packed SIXBIT uses them. Spare LDB aux bit proposed as skip if nonzero. |
+| 2026-10-11 | Bit numbering: 0 = LSB, 17 = MSB. Matches the PDP-11, the 6809, Verilog and C; big-endian byte order is unaffected. EXT/DEP positions count from the LSB, as the PDP-10's P field does. |
+| 2026-10-04 | Carry: a status word with C and V (V sticky), set only by arithmetic; ADC/SBC; JFL jumps on flags and clears them. Interrupts push PC then status. Result-skips on ALU ops proposed. |
+| 2026-10-04 | Condition order never E L LE always N GE G. aux 0 never skips, and bit 2 negates every condition. |
+| 2026-10-04 | Byte addressing: B (word-addressed, byte index) is the recommendation. Devices use word-wide I/O registers. How C represents `char *` is still open. |
+| 2026-10-04 | Registers: R0–R6 general, any of them a stack pointer; R7 = PC; ISP outside the eight. Replaces the fixed S and U registers. |
+| 2026-10-04 | The indirect bit stays folded into the deferred modes; no separate I bit. |
+| 2026-10-04 | Byte addressing left open between A and B; C (PDP-10 byte pointers) ruled out. |
+| 2026-10-04 | Compare-and-skip instead of general condition flags. |
+| 2026-10-04 | 6-bit opcode in a 6\|3\|3\|3\|3 layout, replacing the original 7-bit opcode with an I bit and 4 reserved bits. Mnemonics vary by mode. |
+| 2026-10-04 | Stacks follow the 6809 model: S and U both usable at once. |
+| 2026-10-04 | Base: 18-bit big-endian words, 9-bit bytes, two stacks at the top of memory. |
