@@ -1,5 +1,5 @@
 (defpackage #:j18/tests
-  (:use #:cl #:fiveam #:j18/isa #:j18/emu)
+  (:use #:cl #:fiveam #:j18/isa #:j18/asm #:j18/emu)
   (:export #:all-tests))
 
 (in-package #:j18/tests)

@@ -16,7 +16,8 @@
 (asdf:defsystem #:j18/asm
   :description "Cross-assembler over the ISA table."
   :depends-on (#:j18/isa)
-  :components ((:file "asm/package")))
+  :components ((:file "asm/package")
+               (:file "asm/lexer")))
 
 (asdf:defsystem #:j18/emu
   :description "Reference emulator."
@@ -30,6 +31,7 @@
   :depends-on (#:j18 #:fiveam)
   :components ((:file "tests/package")
                (:file "tests/isa-tests")
+               (:file "tests/asm-tests")
                (:file "tests/emu-tests"))
   :perform (asdf:test-op (o c)
              (uiop:symbol-call :fiveam :run! (uiop:find-symbol* :all-tests :j18/tests))))
