@@ -742,3 +742,148 @@ PC-relative operand measures from its own next word."
     (cycle cpu)
     (is (= #o2000 (pc cpu)))
     (is (= #o2001 (reg cpu 1)))))
+
+;;; Pairs and blocks, opcodes 40-46.
+
+(defun set-pair (cpu n high low) (setf (reg cpu n) high (reg cpu (1+ n)) low))
+(defun pair-of (cpu n) (list (reg cpu n) (reg cpu (1+ n))))
+
+(test dmove-and-dmovem-move-two-words-and-step-by-two
+  (let ((cpu (fresh-cpu)))
+    (setf (reg cpu 2) #o2000)
+    (load-words cpu #o2000 0 1)                         ; the pair 0,1
+    (load-words cpu #o1000
+                (w #o40 0 2 2 0)                        ; DMOVE R0, (R2)+
+                (w #o41 0 3 7 0) #o3000                 ; DMOVEM R0, @#3000
+                (w #o40 4 3 7 1) #o2000)                ; DMOVN R4, @#2000: -1 across the boundary
+    (dotimes (i 3) (cycle cpu))
+    (is (equal '(0 1) (pair-of cpu 0)))
+    (is (= #o2002 (reg cpu 2)))
+    (is (= 0 (aref (memory cpu) #o3000)))
+    (is (= 1 (aref (memory cpu) #o3001)))
+    (is (equal '(#o777777 #o777777) (pair-of cpu 4))))
+  (dolist (word (list (w #o40 0 0 6 0)                  ; DMOVE R0, R6: no R7 to pair with
+                      (w #o40 0 2 7 0)))                ; DMOVE R0, #5: a pair has no immediate
+    (let ((cpu (fresh-cpu)))
+      (load-words cpu #o1000 word 5)
+      (cycle cpu)
+      (is (trapped-p cpu) "~O" word))))
+
+(test blt-copies-ascending-and-fills-on-an-upward-overlap
+  (let ((cpu (fresh-cpu)))
+    (load-words cpu #o2000 11 12 13 14 15)
+    (set-pair cpu 0 #o2000 #o3000)
+    (setf (reg cpu 2) #o3003)
+    (load-words cpu #o1000 (w #o42 0 1 2 0))            ; BLT R0, (R2): through 3003
+    (cycle cpu)
+    (is (equal '(11 12 13 14) (loop for a from #o3000 to #o3003 collect (aref (memory cpu) a))))
+    (is (= 0 (aref (memory cpu) #o3004)))
+    (is (equal '(#o2004 #o3004) (pair-of cpu 0))))
+  (let ((cpu (fresh-cpu)))                              ; the ITS fill
+    (load-words cpu #o2000 #o77 1 2 3 4 5)
+    (set-pair cpu 0 #o2000 #o2001)
+    (setf (reg cpu 2) #o2005)
+    (load-words cpu #o1000 (w #o42 0 1 2 0))
+    (cycle cpu)
+    (is (every (lambda (a) (= #o77 (aref (memory cpu) a))) (loop for a from #o2000 to #o2005 collect a))))
+  (let ((cpu (fresh-cpu)))                              ; already past the end: nothing moves
+    (load-words cpu #o2000 #o77)
+    (set-pair cpu 0 #o2000 #o3001)
+    (setf (reg cpu 2) #o3000)
+    (load-words cpu #o1000 (w #o42 0 1 2 0))
+    (cycle cpu)
+    (is (= 0 (aref (memory cpu) #o3001)))
+    (is (equal '(#o2000 #o3001) (pair-of cpu 0)))))
+
+(test blt-yields-to-an-interrupt-after-a-word-and-resumes
+  (let ((cpu (fresh-cpu :st 0)))                        ; PRI 0
+    (load-words cpu #o2000 11 12 13)
+    (set-pair cpu 0 #o2000 #o3000)
+    (setf (reg cpu 2) #o3002)
+    (load-words cpu #o1000 (w #o42 0 1 2 0) (halt 0))
+    (load-words cpu (level-slot 3) +rti+)
+    (setf (irq cpu) (ash 1 3))
+    (cycle cpu)                                         ; one word, then the interrupt
+    (is (= (level-slot 3) (pc cpu)))
+    (is (= #o1000 (aref (memory cpu) (isp cpu))))      ; saved PC is the BLT itself
+    (is (equal '(#o2001 #o3001) (pair-of cpu 0)))
+    (is (= 11 (aref (memory cpu) #o3000)))
+    (setf (irq cpu) 0)
+    (cycle cpu)                                         ; RTI
+    (cycle cpu)                                         ; the BLT again, from the pair
+    (is (equal '(11 12 13) (loop for a from #o3000 to #o3002 collect (aref (memory cpu) a))))
+    (is (equal '(#o2003 #o3003) (pair-of cpu 0)))
+    (is (= #o1001 (pc cpu)))))
+
+(test bltb-copies-bytes-by-index-across-word-boundaries
+  (let ((cpu (fresh-cpu)))
+    (load-words cpu #o2000 #o123456)                    ; bytes 123, 456 at indexes 4000, 4001
+    (set-pair cpu 0 #o4000 #o6001)                      ; to the low byte of 3000 and on
+    (setf (reg cpu 2) #o6002)
+    (load-words cpu #o1000 (w #o42 0 1 2 1))            ; BLTB R0, (R2)
+    (cycle cpu)
+    (is (= #o000123 (aref (memory cpu) #o3000)))
+    (is (= #o456000 (aref (memory cpu) #o3001)))
+    (is (equal '(#o4002 #o6003) (pair-of cpu 0)))))
+
+(test dadd-and-dsub-write-flags-from-the-36-bit-result-and-skip-on-it
+  (let ((cpu (fresh-cpu)))
+    (load-words cpu #o2000 0 1)                         ; the pair 0,1
+    (set-pair cpu 0 0 #o777777)
+    (set-pair cpu 2 #o777777 #o777777)                  ; -1
+    (set-pair cpu 4 #o377777 #o777777)                  ; the largest positive
+    (load-words cpu #o1000
+                (w #o43 0 3 7 0) #o2000                 ; DADD R0: a carry across the boundary, no flag
+                (w #o43 2 3 7 0) #o2000                 ; DADD R2: -1 + 1 carries out
+                (w #o43 4 3 7 0) #o2000)                ; DADD R4: overflows
+    (cycle cpu)
+    (is (equal '(1 0) (pair-of cpu 0)))
+    (is (= 0 (flag cpu +st-c+)))
+    (cycle cpu)
+    (is (equal '(0 0) (pair-of cpu 2)))
+    (is (= 1 (flag cpu +st-c+)))
+    (is (= 0 (flag cpu +st-v+)))
+    (cycle cpu)
+    (is (equal '(#o400000 0) (pair-of cpu 4)))
+    (is (= 1 (flag cpu +st-v+))))
+  (let ((cpu (fresh-cpu)))
+    (load-words cpu #o2000 0 1)
+    (set-pair cpu 0 0 0)
+    (load-words cpu #o1000
+                (w #o44 0 3 7 2) #o2000                 ; DSUBL R0: 0 - 1, borrow, negative, skip
+                (w #o10 3 2 7 0) 1)                     ; MOVE R3, #1, skipped
+    (dotimes (i 2) (cycle cpu))
+    (is (equal '(#o777777 #o777777) (pair-of cpu 0)))
+    (is (= 1 (flag cpu +st-c+)))
+    (is (= 0 (reg cpu 3)))))
+
+(test dmul-keeps-the-low-36-bits-and-ddiv-picks-by-aux
+  (let ((cpu (fresh-cpu)))
+    (load-words cpu #o2000 #o777777 #o777777 0 2 0 0)   ; -1 at 2000, 2 at 2002, 0 at 2004
+    (set-pair cpu 0 0 3)
+    (set-pair cpu 2 #o777777 #o777771)                  ; -7
+    (set-pair cpu 4 #o777777 #o777771)
+    (load-words cpu #o1000
+                (w #o45 0 3 7 0) #o2000                 ; DMUL R0: 3 x -1
+                (w #o46 2 3 7 0) #o2002                 ; DDIV R2: -7 / 2 = -3
+                (w #o46 4 3 7 1) #o2002)                ; DMOD R4: -7 % 2 = -1
+    (dotimes (i 3) (cycle cpu))
+    (is (equal '(#o777777 #o777775) (pair-of cpu 0)))
+    (is (equal '(#o777777 #o777775) (pair-of cpu 2)))
+    (is (equal '(#o777777 #o777777) (pair-of cpu 4)))
+    (is (= 0 (flag cpu +st-nd+))))
+  (let ((cpu (fresh-cpu)))                              ; unsigned: the top bit is magnitude
+    (load-words cpu #o2002 0 2)
+    (set-pair cpu 0 #o777777 #o777777)
+    (load-words cpu #o1000 (w #o46 0 3 7 2) #o2002)     ; DDIVU R0: 2^36-1 / 2
+    (cycle cpu)
+    (is (equal '(#o377777 #o777777) (pair-of cpu 0))))
+  (loop for (high low opword) in `((5 6 ,#o2004)                 ; by zero
+                                    (#o400000 0 ,#o2000))        ; -2^35 / -1
+        do (let ((cpu (fresh-cpu)))
+             (load-words cpu #o2000 #o777777 #o777777 0 2 0 0)
+             (set-pair cpu 0 high low)
+             (load-words cpu #o1000 (w #o46 0 3 7 0) opword)
+             (cycle cpu)
+             (is (= 1 (flag cpu +st-nd+)) "~O,~O" high low)
+             (is (equal (list high low) (pair-of cpu 0))))))

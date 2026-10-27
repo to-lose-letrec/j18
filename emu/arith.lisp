@@ -13,6 +13,16 @@
         (reg cpu (1+ n)) (ldb +pair-low+ value))
   value)
 
+;;; The flag writers share this: ADD, SUB, ADC, SBC on 18 bits, DADD and
+;;; DSUB on 36, the memory twins ADDM and SUBM on 18.
+(defun write-arithmetic-flags (cpu raw exact width)
+  "C from the unsigned view RAW, carry or borrow out of the top bit; V set,
+never cleared, when the signed view EXACT does not fit WIDTH bits."
+  (let ((half (ash 1 (1- width))))
+    (setf (ldb +st-c+ (st cpu)) (if (<= 0 raw (1- (ash 1 width))) 0 1))
+    (unless (<= (- half) exact (1- half))
+      (setf (ldb +st-v+ (st cpu)) 1))))
+
 ;;; 20 ADD, 21 SUB, 22 ADC, 23 SBC: one body, the opcode's low two bits
 ;;; choosing subtract (bit 0) and the use of C (bit 1). These four and
 ;;; their memory twins are the only writers of C and V. C is the carry out
@@ -29,9 +39,7 @@
          (raw (+ (reg cpu n) (* sign (+ op carry))))                     ; unsigned view: C
          (exact (+ (signed (reg cpu n)) (* sign (+ (signed op) carry))))  ; signed view: V
          (result (& raw +word-mask+)))
-    (setf (ldb +st-c+ (st cpu)) (if (<= 0 raw +word-mask+) 0 1))
-    (unless (<= #o-400000 exact #o377777)
-      (setf (ldb +st-v+ (st cpu)) 1))
+    (write-arithmetic-flags cpu raw exact 18)
     (setf (reg cpu n) result)
     (if (condition-holds-p (ldb +aux-field+ word) (signed result)) :skip :next)))
 

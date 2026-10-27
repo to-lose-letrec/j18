@@ -30,6 +30,7 @@
                (:file "emu/control")
                (:file "emu/move")
                (:file "emu/arith")
+               (:file "emu/pairs")
                (:file "emu/skip")))
 
 (asdf:defsystem #:j18/tests
