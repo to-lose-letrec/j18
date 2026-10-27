@@ -49,7 +49,11 @@ forbids, or a reserved aux; :privileged for any use of ISP in user mode."
     ;; future variant can never have been silently misused.
     (when (eq (instruction-format entry) :operand)
       (ecase (instruction-aux entry)
-        (:variant   (unless (aref (instruction-names entry) aux)    ; a nil name is a reserved code
+        ;; A variant is one of up to eight operations sharing the opcode,
+        ;; each with its own mnemonic: MOVE, MOVN, MOVM, SWAB, EXCH and
+        ;; MOVEA under 10. The entry's NAMES vector lists them by aux code,
+        ;; and a nil there is a code the opcode does not assign.
+        (:variant   (unless (aref (instruction-names entry) aux)
                       (trap cpu :illegal)))
         (:none      (unless (zerop aux) (trap cpu :illegal)))       ; no aux meaning: DEP, DMOVEM, DMUL
         (:flags     (unless (zerop aux) (trap cpu :illegal)))       ; JFCL's aux is free and reserved
