@@ -41,12 +41,18 @@
                (:file "emu/device")
                (:file "emu/uart")))
 
+(asdf:defsystem #:j18/as
+  :description "j18as: the assembler from the command line."
+  :depends-on (#:j18/asm)
+  :components ((:file "driver/as")))
+
 (asdf:defsystem #:j18/tests
-  :depends-on (#:j18 #:fiveam)
+  :depends-on (#:j18 #:j18/as #:fiveam)
   :components ((:file "tests/package")
                (:file "tests/words")
                (:file "tests/isa-tests")
                (:file "tests/asm-tests")
-               (:file "tests/emu-tests"))
+               (:file "tests/emu-tests")
+               (:file "tests/driver-tests"))
   :perform (asdf:test-op (o c)
              (uiop:symbol-call :fiveam :run! (uiop:find-symbol* :all-tests :j18/tests))))

@@ -19,7 +19,17 @@ is a register machine with PDP blood.
 - `asm/`   the cross-assembler over that table
 - `emu/`   the reference emulator, in Common Lisp
 - `rom/`   the machine Forth and DDT that live in the 4K-word ROM
+- `driver/` the command-line drivers, one system each, run by `bin/`
 - `tests/` FiveAM suites
+
+## Assembling
+
+    bin/j18as [-o image] [-l listing] [-s symbols] [--strict] [-q] source.s
+
+The image is the dense layout, headerless, from the assembly's origin; the
+symbol file is text, `.ORIGIN` and `.ENTRY` first, then every symbol with
+its octal value. Errors are reported as `file:line:column: message` and
+leave no image behind. `-l -` lists to standard output.
 
 ## Loading
 
