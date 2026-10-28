@@ -87,6 +87,38 @@
       (setf (operand-value op) 0)
       (is (= #o123000 (aref (memory cpu) #o2000)) "the other byte is untouched"))))
 
+(test nonexistent-memory-traps-bounds-in-either-mode
+  ;; A machine of 64K words: a reference past the top traps as a bounds
+  ;; fault of kind nonexistent, in exec mode (where nothing else traps) and
+  ;; through a user segment whose base carries it past the top. APR word 0
+  ;; reports the kind, word 1 the virtual address, word 6 the top of memory.
+  (let ((cpu (cpu-reset (make-instance 'j18-cpu :memory-words #o200000))))
+    (setf (aref (memory cpu) #o177776) #o177776)
+    (is (= #o177776 (read-word cpu #o177776)) "the last word exists")
+    (signals machine-trap (read-word cpu #o200000))
+    (is (eq :nonexistent (fault-kind cpu)))
+    (is (= #o200000 (fault-addr cpu)))
+    (is (= 5 (read-word cpu (+ +io-base+ (* 16 +apr-block+)))))
+    (is (= #o177777 (read-word cpu (+ +io-base+ (* 16 +apr-block+) 6))))
+    (with-cpu (cpu)
+      (setf st (dpb 1 +st-u+ st) lbase #o170000 llim #o20000))
+    (signals machine-trap (write-word cpu #o10000 1))      ; physical 200000
+    (is (eq :nonexistent (fault-kind cpu)))
+    (is (= #o10000 (fault-addr cpu)) "the virtual address, as for every fault")))
+
+(test entry-into-nonexistent-memory-halts
+  ;; ISP resets to 0 and its first push goes to 777777, which a small
+  ;; machine does not have: an entry there halts with the stack code, as an
+  ;; entry below ISPLIM does, rather than scribble or fault inside the entry.
+  (let ((cpu (cpu-reset (make-instance 'j18-cpu :memory-words #o200000))))
+    (load-words cpu #o1000 +nop+)
+    (setf (pc cpu) #o1000 (irq cpu) (ash 1 3) (pi-enable cpu) (ash 1 3)
+          (st cpu) (dpb 0 +st-pri+ (st cpu)))
+    (cycle cpu)
+    (is (eq :halted (state cpu)))
+    (is (= +stack-halt+ (halt-code cpu)))
+    (is (= 0 (isp cpu)) "nothing was pushed")))
+
 (test user-context-checks-and-relocates
   (let ((cpu (scratch-cpu)))
     (with-cpu (cpu)

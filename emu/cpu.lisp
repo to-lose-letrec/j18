@@ -7,7 +7,7 @@
 
 (deftype cpu-state () '(member :running :halted :waiting))
 (deftype level-mask () '(unsigned-byte 8))   ; bit n = level n, 1-7; bit 0 unused
-(deftype fault-kind () '(member nil :fetch :read :write :protected))
+(deftype fault-kind () '(member nil :fetch :read :write :protected :nonexistent))
 
 (defclass j18-cpu ()
   (;; Registers.
@@ -52,8 +52,24 @@ raises the stack trap; any other entry beginning below it halts. 0 checks nothin
    (icount :accessor icount :initform 0 :type (integer 0)
            :documentation "Instructions retired, for the clock, for tests and for single-step.")
    (memory :accessor memory
-           :initform (make-array +memory-words+ :element-type 'word :initial-element 0)
-           :type (simple-array word (#.(expt 2 18))))))
+           :type (simple-array word (*))
+           :documentation "Physical memory. Its length is the machine's size: the full
+address space by default, less on a small machine (:memory-words at make-instance).")))
+
+(defmethod shared-initialize :after ((cpu j18-cpu) slots &key (memory-words +memory-words+))
+  (declare (ignore slots))
+  "MEMORY-WORDS sizes physical memory: 2^18 for the full machine, 2^17 or
+2^16 for a small one. The ROM and the I/O page lie below any size worth
+having, so the map is the same; only the top of memory moves. (On
+SHARED-INITIALIZE, since emu/device.lisp owns the INITIALIZE-INSTANCE
+method that installs the processor devices.)"
+  (setf (slot-value cpu 'memory)
+        (make-array memory-words :element-type 'word :initial-element 0)))
+
+(declaim (inline memtop))
+(defun memtop (cpu)
+  "The address of the last word of physical memory: 777777 on a full machine."
+  (1- (length (memory cpu))))
 
 (defmacro with-cpu ((cpu) &body body)
   "Bind every accessor as a place: (with-cpu (cpu) (setf pc 0))."

@@ -16,8 +16,9 @@ and enters the vector: 60 illegal, 62 privileged, 64 bounds, 66 trace, 70 stack.
 
 (defun trap (cpu kind &optional address fault-kind)
   "Abandon the current instruction with a KIND trap. A memory fault also
-records the virtual ADDRESS and the FAULT-KIND (:fetch, :read, :write or
-:protected) in APR for the handler; the instruction is not restartable."
+records the virtual ADDRESS and the FAULT-KIND (:fetch, :read, :write,
+:protected or :nonexistent) in APR for the handler; the instruction is not
+restartable."
   (cond (fault-kind
          (setf (fault-addr cpu) address
                (fault-kind cpu) fault-kind))
@@ -70,17 +71,26 @@ kernel. A limit of zero is no segment at all."
 (defun io-page-p (physical)
   (<= +io-base+ physical (1- +io-limit+)))
 
+(defun existing (cpu address physical)
+  "PHYSICAL, if the machine has that word. A reference past the top of
+memory traps as a bounds fault of kind :nonexistent, in exec mode too, as a
+PDP-11 bus timeout did; the ROM finds the top of memory in APR word 6
+rather than by probing, but a probe would work."
+  (if (> physical (memtop cpu))
+      (trap cpu :bounds address :nonexistent)
+      physical))
+
 (defun read-word (cpu address &optional (access :read))
   (let ((physical (translate cpu address access)))
     (if (io-page-p physical)
         (io-read cpu physical)
-        (aref (memory cpu) physical))))
+        (aref (memory cpu) (existing cpu address physical)))))
 
 (defun write-word (cpu address value)
   (let ((physical (translate cpu address :write)))
     (if (io-page-p physical)
         (io-write cpu physical (& value +word-mask+))
-        (setf (aref (memory cpu) physical) (& value +word-mask+)))))
+        (setf (aref (memory cpu) (existing cpu address physical)) (& value +word-mask+)))))
 
 (defun fetch (cpu)
   "The word at PC, with PC stepped past it. Instruction fetch is never
@@ -98,5 +108,8 @@ next instruction, as the conventions require."
   "Unpack a dense image into physical memory from ADDRESS; returns the
 number of words placed, padding included."
   (let ((words (unpack-octets octets)))
+    (when (> (+ address (length words)) (length (memory cpu)))
+      (error "image of ~D words at ~O does not fit in ~D words of memory"
+             (length words) address (length (memory cpu))))
     (replace (memory cpu) words :start1 address)
     (length words)))

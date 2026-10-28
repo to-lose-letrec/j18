@@ -128,10 +128,13 @@ interrupt entry. The emulator never sets it; the debugger binds it.")
 for an interrupt, and fetch the slot. The ST pushed is the old one; the push
 happens in the new mode. Never faults: an entry that begins with ISP below
 ISPLIM halts instead, unless it is the stack trap's own (STACK), which by
-construction begins there. An entry whose pushes cross ISPLIM takes the
-stack trap at once, on top of the frame that crossed."
+construction begins there; so does an entry whose frame would land past the
+top of memory, which is where ISP's reset value of 0 points on a machine
+smaller than the address space. An entry whose pushes cross ISPLIM takes
+the stack trap at once, on top of the frame that crossed."
   (with-cpu (cpu)
-    (when (and (< isp isplim) (not stack))
+    (when (or (and (< isp isplim) (not stack))
+              (> (max (word+ isp -1) (word+ isp -2)) (memtop cpu)))
       (setf state :halted
             halt-code +stack-halt+)
       (return-from enter nil))

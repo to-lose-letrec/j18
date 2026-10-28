@@ -90,17 +90,19 @@
   (loop for device across (devices cpu) when device do (device-poll device)))
 
 ;;; APR, the top block, 17760. Word 0: the fault kind in bits 0-2 (0 none,
-;;; 1 fetch, 2 read, 3 write, 4 protected); bit 8 written 1 resets the
-;;; machine. Word 1: the fault address. 2 LBASE, 3 LLIM, 4 HBASE, 5 HLIM
-;;; with the protect bit at 17, where a 17-bit limit leaves room. The APR
-;;; has no READY and no level: it never interrupts.
+;;; 1 fetch, 2 read, 3 write, 4 protected, 5 nonexistent); bit 8 written 1
+;;; resets the machine. Word 1: the fault address. 2 LBASE, 3 LLIM, 4 HBASE,
+;;; 5 HLIM with the protect bit at 17, where a 17-bit limit leaves room.
+;;; 6 MEMTOP, read-only: the address of the last word of physical memory,
+;;; which the ROM reads at cold start in place of probing. The APR has no
+;;; READY and no level: it never interrupts.
 
 (defconstant +apr-block+ 255)
 (defconstant +pi-block+  254)
 (define-constant +apr-reset+ (byte 1 8))
 (define-constant +apr-hprot+ (byte 1 17))
 
-(defparameter +fault-codes+ '((nil . 0) (:fetch . 1) (:read . 2) (:write . 3) (:protected . 4)))
+(defparameter +fault-codes+ '((nil . 0) (:fetch . 1) (:read . 2) (:write . 3) (:protected . 4) (:nonexistent . 5)))
 
 (defclass apr (device) ()
   (:default-initargs :block +apr-block+))
@@ -114,6 +116,7 @@
       (3 (llim cpu))
       (4 (hbase cpu))
       (5 (dpb (if (hprot cpu) 1 0) +apr-hprot+ (hlim cpu)))
+      (6 (memtop cpu))
       (t 0))))
 
 (defmethod device-write ((apr apr) word value)

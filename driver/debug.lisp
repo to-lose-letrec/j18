@@ -238,16 +238,17 @@ an unhandled trap; the budget; Ctrl-C. Returns the reason and a detail."
 ;;; Booting.
 
 (defun boot (image &key sym origin entry (input *standard-input*) (output *standard-output*)
-                         (divisor 0) quiet)
+                         (divisor 0) (memory-words j18/isa:+memory-words+) quiet)
   "A fresh machine in *M* with IMAGE loaded at ORIGIN and PC at ENTRY, both
-defaulting from the .sym file beside the image when there is one, and a
+defaulting from the .sym file beside the image when there is one, a
 UART on INPUT and OUTPUT with DIVISOR cycles per character, 0 for no
-timing. Returns the machine."
+timing, and MEMORY-WORDS of physical memory, the whole address space
+unless a smaller machine is wanted. Returns the machine."
   (let* ((sym-path (or sym (probe-file (make-pathname :type "sym" :defaults image))))
          (table (if sym-path (read-symbols sym-path) (make-hash-table :test 'equal)))
          (origin (or origin (gethash ".ORIGIN" table) 0))
          (entry (or entry (gethash ".ENTRY" table) origin))
-         (cpu (j18/emu:cpu-reset (make-instance 'j18/emu:j18-cpu))))
+         (cpu (j18/emu:cpu-reset (make-instance 'j18/emu:j18-cpu :memory-words memory-words))))
     (install-symbols table)
     (setf *breakpoints* '())
     (setf (j18/emu:divisor (j18/emu:make-uart cpu :input (j18/emu:stream-input input) :output output))
@@ -256,6 +257,7 @@ timing. Returns the machine."
       (setf (j18/emu:pc cpu) entry
             *m* cpu)
       (unless quiet
-        (format t "~A: ~D words at ~6,'0O, entry ~6,'0O~@[, ~D symbols~]~%"
-                image words origin entry (and sym-path (length *by-address*)))))
+        (format t "~A: ~D words at ~6,'0O, entry ~6,'0O~@[, ~D symbols~]~:[~;, memory to ~6,'0O~]~%"
+                image words origin entry (and sym-path (length *by-address*))
+                (< memory-words j18/isa:+memory-words+) (j18/emu:memtop cpu))))
     cpu))

@@ -13,12 +13,13 @@
   (:report (lambda (c s) (write-string (usage-message c) s))))
 
 (defparameter +usage+
-  "usage: j18 [-i] [-s symbols] [--origin n] [--entry n] [--budget n] [--divisor n] image.img")
+  "usage: j18 [-i] [-s symbols] [--origin n] [--entry n] [--budget n] [--divisor n] [--memory words] image.img")
 
 (defun parse-arguments (args)
-  "A plist :image :sym :origin :entry :budget :divisor :interactive;
-numbers are octal, as addresses are everywhere else."
-  (let (image sym origin entry budget divisor interactive)
+  "A plist :image :sym :origin :entry :budget :divisor :memory :interactive;
+numbers are octal, as addresses are everywhere else; --memory is a size
+in words, 200000 for a 64K machine."
+  (let (image sym origin entry budget divisor memory interactive)
     (loop while args
           do (let ((arg (pop args)))
                (flet ((value ()
@@ -33,22 +34,24 @@ numbers are octal, as addresses are everywhere else."
                        ((string= arg "--entry") (setf entry (number (value))))
                        ((string= arg "--budget") (setf budget (number (value))))
                        ((string= arg "--divisor") (setf divisor (number (value))))
+                       ((string= arg "--memory") (setf memory (number (value))))
                        ((and (plusp (length arg)) (char= (char arg 0) #\-))
                         (error 'usage-error :message (format nil "unknown option ~A" arg)))
                        (image (error 'usage-error :message "one image at a time"))
                        (t (setf image arg))))))
     (unless image (error 'usage-error :message "no image"))
     (list :image image :sym sym :origin origin :entry entry
-          :budget budget :divisor divisor :interactive interactive)))
+          :budget budget :divisor divisor :memory memory :interactive interactive)))
 
 (defun report (reason detail)
   "The stop line, the registers, and the next few instructions."
   (format t "~&~A~%~A~%" (stop-line reason detail) (register-block))
   (dis (r :pc) 4))
 
-(defun run (&key image sym origin entry budget divisor interactive)
+(defun run (&key image sym origin entry budget divisor memory interactive)
   (boot image :sym sym :origin origin :entry entry :divisor (or divisor 0)
-              :quiet (not interactive))
+        :memory-words (or memory j18/isa:+memory-words+)
+        :quiet (not interactive))
   (if interactive
       :repl
       (multiple-value-bind (reason detail)
