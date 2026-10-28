@@ -119,6 +119,10 @@ and the entry must not fault, whatever mode or PXCT context it came from."
     (move-isp cpu (word+ isp -1))
     (setf (aref memory isp) (& value +word-mask+))))
 
+(defvar *trap-hook* nil
+  "When non-nil, called with the CPU and the slot before every trap or
+interrupt entry. The emulator never sets it; the debugger binds it.")
+
 (defun enter (cpu slot &key level stack)
   "The hardware's PUSH ISP, {ST, PC}, then clear U and T, set PRI to LEVEL
 for an interrupt, and fetch the slot. The ST pushed is the old one; the push
@@ -131,6 +135,7 @@ stack trap at once, on top of the frame that crossed."
       (setf state :halted
             halt-code +stack-halt+)
       (return-from enter nil))
+    (when *trap-hook* (funcall *trap-hook* cpu slot))
     (let ((old-st st))
       (setf (ldb +st-u+ st) 0
             (ldb +st-t+ st) 0)

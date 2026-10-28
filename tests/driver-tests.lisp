@@ -35,3 +35,31 @@ the symbol file leads with origin and entry and lists symbols by value."
                    "DONE    000013" "STR     000014" "UXCSR   010060" "UXBUF   010061"
                    "PI      017740" "APR     017760")
                  (remove "" (uiop:read-file-lines symbols) :test #'string=))))))
+
+(defmacro quietly (&body body)
+  `(let ((*standard-output* (make-broadcast-stream))) ,@body))
+
+(test proceed-stops-before-a-breakpoint-and-steps-off-it
+  "The breakpoint at DONE stops with PC there and the whole string already
+out; the next PROCEED executes DONE's HALT instead of stopping again."
+  (let ((output (make-string-output-stream)))
+    (quietly (j18/debug:boot "rom/hello.img" :output output))
+    (j18/debug:bp 'done)
+    (multiple-value-bind (reason detail) (quietly (j18/debug:proceed))
+      (declare (ignore detail))
+      (is (eq :breakpoint reason))
+      (is (= (j18/debug:address 'done) (j18/debug:r :pc)))
+      (is (string= (format nil "Hello, world!~%") (get-output-stream-string output))))
+    (multiple-value-bind (reason detail) (quietly (j18/debug:proceed))
+      (is (eq :halted reason))
+      (is (= 0 detail)))))
+
+(test proceed-stops-at-a-trap-nobody-handles
+  "Word 0 is ILLEGAL and vector 60 is empty: the stop is the trap, named by
+its slot, with PC at the slot and one instruction retired."
+  (setf j18/debug:*m* (make-instance 'j18-cpu))
+  (multiple-value-bind (reason detail) (quietly (j18/debug:proceed))
+    (is (eq :trap reason))
+    (is (= #o60 detail))
+    (is (= #o60 (j18/debug:r :pc)))
+    (is (= 1 (icount j18/debug:*m*)))))

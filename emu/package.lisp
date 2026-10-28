@@ -16,7 +16,7 @@
            ;; cycle
            #:*executors* #:define-executor #:check-word #:execute
            #:enter #:trap-slot #:level-slot #:+trap-slot+ #:+stack-halt+ #:move-isp
-           #:pending-level #:take-interrupt #:cycle #:run
+           #:pending-level #:take-interrupt #:cycle #:run #:*trap-hook*
            #:sreg #:user-mode-p #:require-exec
            ;; devices
            #:+io-base+ #:+io-limit+ #:io-page-p #:io-read #:io-write

@@ -47,8 +47,13 @@
   :depends-on (#:j18/asm)
   :components ((:file "driver/as")))
 
+(asdf:defsystem #:j18/debug
+  :description "REPL conveniences over the emulator: boot, proceed, step, breakpoints, peek, dis."
+  :depends-on (#:j18/emu)
+  :components ((:file "driver/debug")))
+
 (asdf:defsystem #:j18/tests
-  :depends-on (#:j18 #:j18/as #:fiveam)
+  :depends-on (#:j18 #:j18/as #:j18/debug #:fiveam)
   :components ((:file "tests/package")
                (:file "tests/words")
                (:file "tests/isa-tests")
