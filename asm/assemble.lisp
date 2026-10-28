@@ -160,11 +160,8 @@ the error names the non-I form."
       (let ((token (expect parser :identifier "a register list")))
         (mask-bit (token-value token) token))))
 
-;;; Per-aux exceptions to the argument shape: these variants ignore reg
-;;; and are written with the operand alone.
-
-(defparameter +reg-omitted+ '((#o07 . 4) (#o11 . 1) (#o11 . 2))
-  "JUMPA, SETZM, SETOM: reg assembled 0, not written.")
+;;; Per-aux exceptions to the argument shape: the variants in the table's
+;;; +reg-omitted+ ignore reg and are written with the operand alone.
 
 (defun parse-instruction (parser token)
   "The statement after a mnemonic TOKEN, by the table entry's shape."

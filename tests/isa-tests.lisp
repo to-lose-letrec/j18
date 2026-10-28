@@ -70,3 +70,63 @@
          (back (unpack-octets octets)))
     (is (= 18 (length octets)))
     (is (equalp (coerce (append words '(0)) 'vector) back))))
+
+(defparameter +every-form+
+  "        MOVE    R1, R2
+        MOVE    R1, (R2)
+        MOVE    R1, (R2)+
+        MOVE    R1, @(R2)+
+        MOVE    R1, -(R2)
+        MOVE    R1, @-(R2)
+        MOVE    R1, 3(R2)
+        MOVE    R1, @-3(R2)
+        MOVEI   R1, 30
+        MOVE    R1, @#10060
+        MOVE    R1, HERE
+        MOVE    R1, @HERE
+HERE:   PUSH    R6, {R0,R1,R2,PC}
+        POP     ISP, {PC,ST}
+        PUSHJ   ISP, HERE
+        JUMPA   HERE
+        SETZM   (R1)
+        SKIP    (R1)
+        SKIPE   R1, (R1)
+        CAIE    R1, 5
+        ADDM    R1, (R2)
+        JFCL    3, HERE
+        PXCT    2, (R1)
+        XCT     (R1)
+        SPL     5
+        WAIT
+        HALT    3
+        JRST    HERE
+        .WORD   777777
+        .WORD   100070
+"
+  "Every operand mode, both PC-relative forms, the immediate as its I-form,
+every instruction format, the reg rules (stack, optional, omitted, flags),
+PXCT's bits, SPL's level; then an unassigned opcode and a reserved
+specifier, which are data.")
+
+(test disassembly-is-the-inverse-of-assembly
+  "Each statement of +every-form+ disassembles to its own text, labels and
+spacing aside, and the lengths walk the words exactly."
+  (let* ((assembly (j18/asm:assemble-string +every-form+))
+         (words (coerce (j18/asm:assembly-words assembly) 'vector))
+         (table (j18/asm:assembly-symbols assembly))
+         (symbolizer (lambda (address)
+                       (loop for entry being the hash-values of table
+                             when (eql (j18/asm:sym-value entry) address)
+                               return (j18/asm:sym-name entry))))
+         (address 0))
+    (is (null (j18/asm:assembly-errors assembly)))
+    (dolist (line (remove "" (uiop:split-string +every-form+ :separator '(#\Newline)) :test #'string=))
+      (let ((expected (string-trim " " (subseq line (1+ (or (position #\: line) -1))))))
+        (multiple-value-bind (text length)
+            (disassemble-word (lambda (a) (aref words a)) address symbolizer)
+          (is (string= (uiop:frob-substrings (format nil "~{~A~^ ~}" (remove "" (uiop:split-string expected :separator '(#\Space #\Tab)) :test #'string=))
+                                             '(" ,") ",")
+                       text)
+              "at ~O: ~S disassembled as ~S" address expected text)
+          (incf address length))))
+    (is (= address (length words)))))

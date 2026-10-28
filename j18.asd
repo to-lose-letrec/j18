@@ -12,6 +12,7 @@
                (:file "isa/fields")
                (:file "isa/table")
                (:file "isa/format")
+               (:file "isa/disassemble")
                (:file "isa/dense")))
 
 (asdf:defsystem #:j18/asm
