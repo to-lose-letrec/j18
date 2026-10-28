@@ -63,3 +63,13 @@ its slot, with PC at the slot and one instruction retired."
     (is (= #o60 detail))
     (is (= #o60 (j18/debug:r :pc)))
     (is (= 1 (icount j18/debug:*m*)))))
+
+(test j18-runs-an-image-to-its-halt-and-reports
+  "hello.img through the driver: the string, then the stop line with the
+halt code and the symbolic PC; status 0 for HALT 0."
+  (let* ((out (make-string-output-stream))
+         (status (let ((*standard-output* out))
+                   (j18/run:main (list "rom/hello.img"))))
+         (text (get-output-stream-string out)))
+    (is (= 0 status))
+    (is (uiop:string-prefix-p (format nil "Hello, world!~%halted 0 at STR (000014)") text))))

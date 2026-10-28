@@ -52,8 +52,13 @@
   :depends-on (#:j18/emu)
   :components ((:file "driver/debug")))
 
+(asdf:defsystem #:j18/run
+  :description "j18: the emulator from the command line."
+  :depends-on (#:j18/debug)
+  :components ((:file "driver/j18")))
+
 (asdf:defsystem #:j18/tests
-  :depends-on (#:j18 #:j18/as #:j18/debug #:fiveam)
+  :depends-on (#:j18 #:j18/as #:j18/debug #:j18/run #:fiveam)
   :components ((:file "tests/package")
                (:file "tests/words")
                (:file "tests/isa-tests")

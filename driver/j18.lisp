@@ -1,0 +1,70 @@
+;;;; driver/j18.lisp -- j18, the emulator from the command line: boot an
+;;;; image with the terminal as its UART, run it to a stop, report. With
+;;;; -i, boot and hand over to the REPL with j18/debug in scope instead.
+
+(defpackage #:j18/run
+  (:use #:cl #:j18/debug)
+  (:export #:main #:usage-error))
+
+(in-package #:j18/run)
+
+(define-condition usage-error (error)
+  ((message :initarg :message :reader usage-message))
+  (:report (lambda (c s) (write-string (usage-message c) s))))
+
+(defparameter +usage+
+  "usage: j18 [-i] [-s symbols] [--origin n] [--entry n] [--budget n] [--divisor n] image.img")
+
+(defun parse-arguments (args)
+  "A plist :image :sym :origin :entry :budget :divisor :interactive;
+numbers are octal, as addresses are everywhere else."
+  (let (image sym origin entry budget divisor interactive)
+    (loop while args
+          do (let ((arg (pop args)))
+               (flet ((value ()
+                        (or (pop args)
+                            (error 'usage-error :message (format nil "~A needs a value" arg))))
+                      (number (text)
+                        (or (ignore-errors (parse-integer text :radix 8))
+                            (error 'usage-error :message (format nil "~A is not an octal number" text)))))
+                 (cond ((string= arg "-i") (setf interactive t))
+                       ((string= arg "-s") (setf sym (value)))
+                       ((string= arg "--origin") (setf origin (number (value))))
+                       ((string= arg "--entry") (setf entry (number (value))))
+                       ((string= arg "--budget") (setf budget (number (value))))
+                       ((string= arg "--divisor") (setf divisor (number (value))))
+                       ((and (plusp (length arg)) (char= (char arg 0) #\-))
+                        (error 'usage-error :message (format nil "unknown option ~A" arg)))
+                       (image (error 'usage-error :message "one image at a time"))
+                       (t (setf image arg))))))
+    (unless image (error 'usage-error :message "no image"))
+    (list :image image :sym sym :origin origin :entry entry
+          :budget budget :divisor divisor :interactive interactive)))
+
+(defun report (reason detail)
+  "The stop line, the registers, and the next few instructions."
+  (format t "~&~A~%~A~%" (stop-line reason detail) (register-block))
+  (dis (r :pc) 4))
+
+(defun run (&key image sym origin entry budget divisor interactive)
+  (boot image :sym sym :origin origin :entry entry :divisor (or divisor 0)
+              :quiet (not interactive))
+  (if interactive
+      :repl
+      (multiple-value-bind (reason detail)
+          (let ((*standard-output* (make-broadcast-stream)))   ; the stop line is printed by REPORT
+            (proceed :budget (or budget most-positive-fixnum)))
+        (finish-output)
+        (report reason detail)
+        (if (and (eq reason :halted) (zerop detail)) 0 1))))
+
+(defun main (args)
+  "Run per ARGS; the exit status, 0 for HALT 0 and 1 for any other stop,
+2 for usage or an unreadable file; or :repl for -i."
+  (handler-case (apply #'run (parse-arguments args))
+    (usage-error (e)
+      (format *error-output* "j18: ~A~%~A~%" e +usage+)
+      2)
+    (file-error (e)
+      (format *error-output* "j18: ~A: cannot open~%" (file-error-pathname e))
+      2)))

@@ -31,6 +31,25 @@ symbol file is text, `.ORIGIN` and `.ENTRY` first, then every symbol with
 its octal value. Errors are reported as `file:line:column: message` and
 leave no image behind. `-l -` lists to standard output.
 
+## Running
+
+    bin/j18 [-i] [-s symbols] [--origin n] [--entry n] [--budget n] [--divisor n] image.img
+
+The terminal is the UART. The image loads at the origin and starts at the
+entry from the `.sym` beside it, or from the options, octal. Whatever stops
+the machine, the driver prints the stop line, the registers and the next
+few instructions, and exits 0 for `HALT 0` and 1 otherwise. With `-i` it
+boots and lands in the REPL with `j18/debug` in scope instead of running:
+
+    (proceed)          run to a halt, breakpoint, unhandled trap or Ctrl-C
+    (si) (so)          step one instruction; step over a call
+    (r) (r 3)          the register block; one register, setf-able
+    (dis 'loop 5)      disassemble with symbols; (peek 'str 8) (poke a v ...)
+    (bp 'done) (unbp 'done) (bps)
+    (address 'done) (sym 14)
+
+Addresses are integers or quoted symbol names from the `.sym` file.
+
 ## Loading
 
     (push (truename ".") asdf:*central-registry*)

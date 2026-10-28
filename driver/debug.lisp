@@ -237,10 +237,12 @@ an unhandled trap; the budget; Ctrl-C. Returns the reason and a detail."
 
 ;;; Booting.
 
-(defun boot (image &key sym origin entry (input *standard-input*) (output *standard-output*) quiet)
+(defun boot (image &key sym origin entry (input *standard-input*) (output *standard-output*)
+                         (divisor 0) quiet)
   "A fresh machine in *M* with IMAGE loaded at ORIGIN and PC at ENTRY, both
 defaulting from the .sym file beside the image when there is one, and a
-UART on INPUT and OUTPUT. Returns the machine."
+UART on INPUT and OUTPUT with DIVISOR cycles per character, 0 for no
+timing. Returns the machine."
   (let* ((sym-path (or sym (probe-file (make-pathname :type "sym" :defaults image))))
          (table (if sym-path (read-symbols sym-path) (make-hash-table :test 'equal)))
          (origin (or origin (gethash ".ORIGIN" table) 0))
@@ -248,7 +250,8 @@ UART on INPUT and OUTPUT. Returns the machine."
          (cpu (j18/emu:cpu-reset (make-instance 'j18/emu:j18-cpu))))
     (install-symbols table)
     (setf *breakpoints* '())
-    (j18/emu:make-uart cpu :input (j18/emu:stream-input input) :output output)
+    (setf (j18/emu:divisor (j18/emu:make-uart cpu :input (j18/emu:stream-input input) :output output))
+          divisor)
     (let ((words (j18/emu:load-image cpu (read-octets image) :address origin)))
       (setf (j18/emu:pc cpu) entry
             *m* cpu)
