@@ -256,3 +256,12 @@ several, separated by whitespace or commas. An operator always joins."
   (is (equal '(2 1 0) (words-of (format nil "A=1~%B=2~%L: B~%A, L"))))           ; L labels the first cell, at 0
   (is (search "not a mnemonic" (first (words-of "MOVME R1, 5"))))
   (is (search "not a mnemonic" (first (words-of "MOVIE R1, #5")))))
+
+(test length-of-a-string-is-an-expression-primary
+  "FOURTH's header idiom: .LENGTH NAME+FLAGS counts the characters, through
+a macro parameter as well as inline; anything but a string after it is an
+error that names the operator."
+  (is (string= "400003" (one-word (format nil "        .LENGTH |DUP|+400000~%"))))
+  (is (string= "000004" (one-word (format nil ".DEFINE H N~%        .LENGTH N~%.TERMIN~%        H |FIND|~%"))))
+  (is (search ".LENGTH takes a string"
+              (first (assembly-error-strings (assemble-string (format nil "        .LENGTH DUP~%")))))))

@@ -3,7 +3,8 @@
 ;;;; Cribbed in shape from cl-compiler's parse-arithmetic-expression and
 ;;;; eval-constant-expr, pruned to what an assembler needs: six binary
 ;;;; operators at two priorities, unary minus, parentheses, numbers,
-;;;; symbols, the location counter and one-character strings. Brackets
+;;;; symbols, the location counter, one-character strings and .LENGTH of
+;;;; a string. Brackets
 ;;;; group exactly as parentheses do, each closer matching its own opener;
 ;;;; they exist because ( means a register in operand position, so #[A+B]
 ;;;; cannot be misread where #(A+B) can.
@@ -27,6 +28,14 @@
 ;;; The AST: (:constant n), (:symbol "NAME" token), (:here token),
 ;;; (:unary :minus x), (:binary op l r). Symbol and here nodes keep their
 ;;; token so pass two can blame an undefined name at its own position.
+
+(defun parse-length (parser operator)
+  "MIDAS's .LENGTH: the character count of the string that follows."
+  (let ((token (peek-token parser)))
+    (unless (and token (eq (token-type token) :string))
+      (signal-syntax-error (or token operator) ".LENGTH takes a string" "a string"))
+    (consume-token parser)
+    (length (token-value token))))
 
 (defun parse-expression (parser)
   "An expression from the next tokens, as an AST. Stops at the first
@@ -76,9 +85,11 @@ to the operand parser."
                         (push `(:constant ,(char-code (char (token-value token) 0))) values)
                         (setf expecting-operand nil))
                (:identifier (consume-token parser)
-                            (push (if (string= (token-value token) ".")
-                                      `(:here ,token)
-                                      `(:symbol ,(token-value token) ,token))
+                            (push (cond ((string= (token-value token) ".")
+                                         `(:here ,token))
+                                        ((string-equal (token-value token) ".LENGTH")
+                                         `(:constant ,(parse-length parser token)))
+                                        (t `(:symbol ,(token-value token) ,token)))
                                   values)
                             (setf expecting-operand nil))
                (:minus (consume-token parser) (push :negate operators))
