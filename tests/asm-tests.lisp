@@ -257,6 +257,19 @@ several, separated by whitespace or commas. An operator always joins."
   (is (search "not a mnemonic" (first (words-of "MOVME R1, 5"))))
   (is (search "not a mnemonic" (first (words-of "MOVIE R1, #5")))))
 
+(test a-name-assigned-a-register-is-that-register-everywhere
+  ;; TOS=R3 is MACRO-11's R0=%0: the name is a register in every position
+  ;; a register may stand, and never a symbol, since a symbol in an operand
+  ;; would be an address. A name already a symbol cannot become one.
+  (let ((aliased (words-of (format nil "TOS=R3~%IP=R4~%DSP=R5~%RSP=R6~%~
+                                        PUSH RSP, IP~%MOVE TOS, (DSP)~%ADD TOS, 1(DSP)~%~
+                                        JUMPA @(IP)+~%POP RSP, {TOS, IP}~%")))
+        (plain (words-of (format nil "PUSH R6, R4~%MOVE R3, (R5)~%ADD R3, 1(R5)~%~
+                                      JUMPA @(R4)+~%POP R6, {R3, R4}~%"))))
+    (is (equal plain aliased)))
+  (is (search "already defined as a symbol"
+              (first (words-of (format nil "TOS=3~%TOS=R3~%"))))))
+
 (test length-of-a-string-is-an-expression-primary
   "FOURTH's header idiom: .LENGTH NAME+FLAGS counts the characters, through
 a macro parameter as well as inline; anything but a string after it is an

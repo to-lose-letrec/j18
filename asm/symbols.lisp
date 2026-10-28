@@ -21,9 +21,27 @@ ISP where it names the interrupt stack pointer; PC and ST are mask names.")
 
 (defun fold (name) (string-upcase name))
 
+(defvar *register-aliases* nil
+  "Names assigned a register, TOS=R3, bound to the assembly's table while
+it is read. An alias is a register everywhere the register's own name is:
+operands, (Rn) modes, masks. It is never a symbol with a value, since a
+value in an operand would mean an address.")
+
 (defun register-name (name)
-  "The register NAME denotes, 0-7, :pc or :st, or nil."
-  (cdr (assoc (fold name) +register-names+ :test #'string=)))
+  "The register NAME denotes, 0-7, :pc or :st, or nil; an alias answers
+for the register it was assigned."
+  (or (cdr (assoc (fold name) +register-names+ :test #'string=))
+      (and *register-aliases* (gethash (fold name) *register-aliases*))))
+
+(defun define-register-alias (table name register token)
+  "NAME denotes REGISTER from here on, as MACRO-11's R0=%0 did. A name
+already in use as a symbol is refused; an alias may be reassigned, like
+any = symbol."
+  (when (lookup table name)
+    (signal-semantic-error token "~A is already defined as a symbol" name))
+  (unless (integerp register)
+    (signal-semantic-error token "~A is not a register that can be renamed" name))
+  (setf (gethash (fold name) *register-aliases*) register))
 
 (defun make-symbol-table () (make-hash-table :test 'equal))
 

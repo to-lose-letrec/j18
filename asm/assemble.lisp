@@ -15,6 +15,7 @@
 (defstruct assembly
   (origin 0) (words #()) (symbols (make-symbol-table)) (statements '()) (errors '()) strict
   (macros (make-hash-table :test 'equal)) (expansions 0)
+  (register-aliases (make-hash-table :test 'equal))
   (entry nil))                  ; from .END; the origin when nil
 
 (defun assembly-error-strings (assembly)
@@ -321,6 +322,17 @@ consuming the newline."
     (cond
       ((or (null token) (eq (token-type token) :newline))
        (setf (stmt-kind stmt) :empty))
+      ;; NAME=Rn, a register name alone on the right, makes NAME a register
+      ;; alias rather than a symbol: TOS=R3 and then PUSH DSP, TOS.
+      ((and (eq (token-type token) :identifier) (eq (peek-type parser 1) :assign)
+            (register-token-p (peek-token parser 2))
+            (member (peek-type parser 3) '(:newline nil)))
+       (consume-token parser) (consume-token parser)
+       (let ((register (consume-token parser)))
+         (when (assembly-strict *assembly*) (check-strict (token-value token) token))
+         (define-register-alias (assembly-symbols *assembly*) (token-value token)
+                                (register-name (token-value register)) token)
+         (setf (stmt-kind stmt) :empty)))
       ((and (eq (token-type token) :identifier) (eq (peek-type parser 1) :assign))
        (consume-token parser) (consume-token parser)
        (setf (stmt-kind stmt) (if (string= (token-value token) ".") :origin :assign)
@@ -409,7 +421,8 @@ and .BLKW may use them."
         (address 0)
         (statements '())
         (spliced nil)
-        (*assembly* assembly))
+        (*assembly* assembly)
+        (*register-aliases* (assembly-register-aliases assembly)))
     (loop while (peek-token parser)
           do (let* ((first (peek-token parser))
                     (end (line-end parser))
