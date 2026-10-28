@@ -638,6 +638,40 @@ Two DDTs, as on the PDP-10. The ROM copy is the executive DDT, like TOPS-10's ED
 
 Vectors: fixed two-word slots in low ROM, one per interrupt level and trap, as the KA10 kept fixed low-core slots. An interrupt pushes ST and PC to ISP and jumps to its slot. Each slot holds `JUMPA @VEC+n`, relative deferred (mode 7, idx = PC), which jumps to the handler address in word n of a RAM table the OS fills in. The OS owns its handlers at the cost of one extra memory reference per interrupt. Seven levels and the 40–77 slot map are in Interrupts and traps. Settled 2026-10-25.
 
+### Forth conventions
+
+Settled 2026-10-27. The ROM Forth is FOURTH (the ITS Forth in MIDAS) carried over, and these are the points where the machine forces a choice. Everything not listed here is FOURTH's.
+
+**Threading.** Direct. A thread is a list of code-field addresses and NEXT is `JUMPA @(IP)+`. A code field is code: a CODE word's machine instructions begin there, and a colon definition's is `JSP R0, DOCOL` followed by the thread, two words since the JSP is PC-relative with an extension. DOCOL is `PUSH RSP, IP` / `MOVE IP, R0` / NEXT; DOCON, DOVAR and DODOES likewise receive the body address in R0. EXIT is `POP RSP, IP` / NEXT. EXECUTE is `MOVE R0, TOS` / `POP DSP, TOS` / `JUMPA (R0)`. Subroutine threading was considered and declined: the ROM Forth is a pre-boot environment and speed is not what it is for.
+
+**Registers.** FOURTH's W earns no register here. Under direct threading it is live only from the JSP into DOCOL and its siblings, and the two other uses in the kernel (MATCH and EXECUTE) are a scratch register's work.
+
+| Register | Role |
+| --- | --- |
+| R0, R1, R2 | scratch, dead between words; R0:R1 and R1:R2 are the pairs MUL, DIV, EXT and DEP need |
+| R3 | TOS, the cached top of the data stack |
+| R4 | IP, the interpreter pointer |
+| R5 | DSP, the data stack pointer; points at the second item |
+| R6 | RSP, the return stack pointer; also the PUSHJ stack for subroutines inside CODE words |
+| R7 | ISP, the machine's interrupt stack, never the Forth's |
+
+Nothing passes between words in R0–R2, and every CODE word that consumes the top ends with `POP DSP, TOS`. A division goes through scratch, since DIV on TOS would pair R3 with IP: `MOVE R0, TOS` / `IDIV R0, (DSP)`, quotient in R0 and remainder in R1. IMUL writes only R, so `IMUL TOS, R0` is fine. R6 as RSP coincides with the C ABI's stack pointer, so a CODE word can PUSHJ R6 into a C leaf routine; nothing depends on it.
+
+**Stacks.** Both grow down, because PUSH decrements and then stores. With TOS in R3, the second item is at `(DSP)` and the third at `1(DSP)`, the offsets FOURTH uses. The return stack is RSP's alone; interrupts use ISP.
+
+**Headers.** FOURTH packs flags, length and link into one word because the PDP-10 has halves. The J18 link is a full word, and the match key still needs the length, so the length has a word of its own and the flags ride in it. Aligning entries to steal bit 0 of the link was considered and rejected: that word exists either way, so the alignment would buy nothing and cost a mask on every link fetch.
+
+```
+HEADER: 400000 immediate | 200000 smudge | 000037 length    word 0, the match key
+        LINK                                                  word 1, previous header's word 0; 0 ends the chain
+        .NAME |FIND  |                                        words 2–3, the first six characters, SIXBIT
+CFA:    JSP R0, DOCOL        or the CODE word's instructions  word 4
+```
+
+The constants are FOURTH's. FIND compares word 0 with the immediate bit cleared against the sought length, then the two name words, and follows `1(H)` on a mismatch; a smudged word never matches because its length word is corrupted, and SMUDGE toggles it with XORM. MATCH's trick survives as `ASH T, -20`: the immediate bit becomes −2, and SETCM yields the 1 or −1 FOURTH returns above the cfa, which is `4(H)`.
+
+**Cells and bytes.** A cell is 18 bits. Character addresses are byte indices, twice the word address, so C@ and C! are LDB and DPB and string loops step with `(R)+`. A double is a pair, high word at the lower address as DMOVE has it; UM\* and UM/MOD are MULU and DIVU on a pair, so FOURTH's shift loops and their registers disappear. In-line branch operands are the absolute address of the cell to execute next; FOURTH's −1 is gone because `(IP)+` steps after the fetch.
+
 ## Open questions
 
 - [x] Byte addressing: settled 2026-10-25 as B, with a one-word `char *` and byte data in the low 128K words of each process.
@@ -660,6 +694,7 @@ Not yet discussed: interrupts and traps, I/O, privilege modes.
 
 | Date | Decision |
 | --- | --- |
+| 2026-10-27 | Forth conventions settled (new subsection under Firmware). Direct threading, NEXT = JUMPA @(IP)+, a code field is code: CODE words begin there, colon definitions hold JSP R0, DOCOL (two words) then the thread; DOCOL = PUSH RSP, IP / MOVE IP, R0 / NEXT; subroutine threading declined. Registers: R0–R2 scratch (the MUL/DIV/EXT/DEP pairs), R3 TOS cached, R4 IP, R5 DSP, R6 RSP doubling as the PUSHJ stack, R7 ISP; FOURTH's W earns no register (two uses outside the DO\* words, both scratch). Both stacks grow down; second item at (DSP), third at 1(DSP); division goes through scratch. Header: word 0 flags+length with FOURTH's constants (400000 immediate, 200000 smudge, 37 length) as the match key, word 1 link, words 2–3 .NAME, word 4 the code field; the length needs a word regardless, so even-aligned entries with a flag in the link's bit 0 would buy nothing and were rejected. This amends the macro row of the same day: the header idiom carries over with the link in its own word. Cells 18 bits, character addresses are byte indices (C@/C! = LDB/DPB), doubles are pairs, UM\* and UM/MOD are MULU and DIVU, branch operands absolute. Tooling this day: bin/j18as, the table-driven disassembler, the j18/debug REPL package (one core hook, \*trap-hook\* in enter) and bin/j18 with -i; 97 tests. |
 | 2026-10-27 | Assembler: a bare line is a row of cells (MIDAS's rule), expressions separated by whitespace or commas each assembling a word, a label naming the first; an operator always joins (XLIT, -5 for two cells); an unknown name followed by a register, # or @ stays a mnemonic error. Adopted so FOURTH's colon threads port line for line, branch targets losing their -1 under (IP)+. 91 tests. |
 | 2026-10-27 | Assembler: \[ \] group in expressions like parentheses, no literal pool yet (DMOVE constants will want one); .ORG expr = .=expr; .END \[entry\] names the entry, default the origin, and stops the assembly; magic entry labels declined; the listing ends with origin, entry and word count; the raw image stays headerless, the entry and origin travelling in the listing, later the symbol file and the object format. .INCLUDE deferred. 90 tests. |
 | 2026-10-27 | Assembler macros settled: MIDAS's facility as .DEFINE name params ... .TERMIN, the body raw tokens spliced into the stream in pass one; positional arguments with = defaults, strings passing whole; a symbol ending in $ private to each expansion; definition before use, no redefinition, depth capped at 32. .NAME lays down exactly two SIXBIT words, at most six characters, for the Forth dictionary and DDT. FOURTH's header idiom (.WORD FLAGS!LINK, LINK=.-1, .NAME) carries over unchanged. Conditionals, IRP/IRPC and concatenation deferred. asm/macro.lisp; 88 tests. |
