@@ -14,7 +14,9 @@
     (format *error-output* "run.lisp: no driver ~A~%" driver)
     (uiop:quit 2))
   (ql:quickload system :silent t)
-  (let ((status (funcall (uiop:find-symbol* :main (string-upcase system)) (rest args))))
+  ;; A reader that closes the pipe early (bin/j18 ... | head) is not an error worth a backtrace.
+  (let ((status (handler-case (funcall (uiop:find-symbol* :main (string-upcase system)) (rest args))
+                  (sb-int:broken-pipe () (uiop:quit 1 nil)))))
     (if (eq status :repl)
         (progn
           (sb-ext:enable-debugger)
