@@ -211,7 +211,8 @@ STR:    .ASCIZ  \"Hello, world!\\n\"
   "FOURTH's header idiom: the link chain threads by reassigning LINK."
   (is (equal '(0 #o446560 0 #o400000 #o636741 #o600000 3 #o576645 #o620000)
              (words-of (format nil "LINK=0~%.DEFINE HEADER NAME, FLAGS=0~%        .WORD FLAGS!LINK~%LINK=.-1~%        .NAME NAME~%.TERMIN~%        HEADER \"DUP\"~%        HEADER \"SWAP\", 400000~%        HEADER \"OVER\"~%"))))
-  (is (search "at most six" (first (words-of ".NAME \"SEVENTH\"")))))
+  (is (equal (words-of ".NAME \"0BRANCH\"") (words-of ".NAME \"0BRANC\""))
+      ".NAME keeps the first six characters, as a Forth header matches on them"))
 
 (test string-arguments-pass-whole-and-a-label-names-the-first-word
   (is (equal '(#o110151 0 0 #o050170 #o051000)

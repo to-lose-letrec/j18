@@ -291,9 +291,10 @@ the error names the non-I form."
       ((member op '(".ASCII" ".ASCIZ" ".SIXBIT" ".NAME") :test #'string=)
        (let* ((string-token (expect parser :string "a string"))
               (text (token-value string-token)))
-         (when (and (string= op ".NAME") (> (length text) 6))
-           (signal-semantic-error string-token "a name is at most six characters; ~S is ~D" text (length text)))
-         (values (list op text)
+         ;; .NAME keeps the first six characters: a Forth header matches on
+         ;; the length word and these two words, so 0BRANCH and 0BRANCX
+         ;; differ only by what follows, as in FOURTH.
+         (values (list op (if (string= op ".NAME") (subseq text 0 (min 6 (length text))) text))
                  (cond ((string= op ".ASCII") (ceiling (length text) 2))
                        ((string= op ".ASCIZ") (ceiling (1+ (length text)) 2))
                        ((string= op ".NAME") 2)
