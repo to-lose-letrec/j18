@@ -1,4 +1,5 @@
 	.ORG 0
+
 	JUMPA COLD
 
 ; Some setup for the UART
@@ -19,6 +20,7 @@ MEMTOP=CONTAB+5
 VEC=CONTAB+10
 	
 	.ORG 40
+
 	JUMPA @VEC+0
 	JUMPA @VEC+1
 	JUMPA @VEC+2
