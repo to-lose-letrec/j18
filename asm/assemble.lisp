@@ -565,8 +565,29 @@ and .BLKW may use them."
         ((string= op ".NAME")                                   ; exactly two words, space-padded
          (sixbit-words (format nil "~6A" (first args))))))))
 
+(defun check-collisions (assembly)
+  "A word placed where an earlier statement already placed one is an
+error naming both lines. .ORG may move backward to fill a gap left on
+purpose, as the slot block fills 40-77 below a ROM assembled from 100;
+only landing on an occupied word is a mistake, and without this rule a
+stray .ORG would overwrite a slot in silence."
+  (let ((owner (make-hash-table)))
+    (dolist (stmt (assembly-statements assembly))
+      (loop for i from 0 below (length (stmt-words stmt))
+            for address = (+ (stmt-address stmt) i)
+            for earlier = (gethash address owner)
+            do (if earlier
+                   (progn
+                     (note-error assembly
+                                 (make-condition 'semantic-error :line (stmt-line stmt) :column 0
+                                                 :message (format nil "address ~O already holds a word placed at line ~D"
+                                                                  address earlier)))
+                     (return))                       ; one report per statement
+                   (setf (gethash address owner) (stmt-line stmt)))))))
+
 (defun collect-words (assembly)
   "The image: from the lowest address to the highest, zero where nothing was placed."
+  (check-collisions assembly)
   (let ((placed (loop for stmt in (assembly-statements assembly)
                       when (stmt-words stmt)
                         collect (cons (stmt-address stmt) (stmt-words stmt)))))

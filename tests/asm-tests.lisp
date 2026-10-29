@@ -257,6 +257,17 @@ several, separated by whitespace or commas. An operator always joins."
   (is (search "not a mnemonic" (first (words-of "MOVME R1, 5"))))
   (is (search "not a mnemonic" (first (words-of "MOVIE R1, #5")))))
 
+(test placing-a-word-on-an-occupied-address-is-an-error
+  ;; A backward .ORG into a gap is how the slots are laid below a ROM
+  ;; assembled from 100, so it is legal; landing on a word already placed
+  ;; is the mistake, and the error names both lines.
+  (is (equal '(4 0 0 0 0 0 0 0 1 2)
+             (words-of (format nil "~T.ORG 110~%A:~T1~%~T2~%~T.ORG 100~%C:~T4~%"))))
+  (let ((errors (words-of (format nil "~T.ORG 100~%A:~T1~%~T2~%~T.ORG 101~%B:~T3~%"))))
+    (is (= 1 (length errors)))
+    (is (search "line 5" (first errors)))
+    (is (search "address 101 already holds a word placed at line 3" (first errors)))))
+
 (test a-name-assigned-a-register-is-that-register-everywhere
   ;; TOS=R3 is MACRO-11's R0=%0: the name is a register in every position
   ;; a register may stand, and never a symbol, since a symbol in an operand
