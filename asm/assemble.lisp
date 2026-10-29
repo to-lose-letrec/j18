@@ -316,6 +316,13 @@ the error names the non-I form."
 (defun parse-statement (parser stmt)
   "Fill STMT's kind and data from the tokens of one line, up to but not
 consuming the newline."
+  ;; ' joins only inside a macro body; by the time a line is parsed, the
+  ;; expansion has consumed every one that belonged there.
+  (loop for i from 0
+        for token = (peek-token parser i)
+        while (and token (not (eq (token-type token) :newline)))
+        when (eq (token-type token) :join)
+          do (signal-syntax-error token "' joins names only inside a macro body"))
   (when (and (eq (peek-type parser) :identifier) (eq (peek-type parser 1) :colon))
     (setf (getf (stmt-data stmt) :label) (consume-token parser))
     (consume-token parser))

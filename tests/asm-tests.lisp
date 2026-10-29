@@ -223,6 +223,13 @@ STR:    .ASCIZ  \"Hello, world!\\n\"
     (is (equal '(#o100270 5 #o370677 #o777776 #o100270 6 #o370677 #o777776) (words-of source)))
     (is (search "LOOP$ is undefined" (first (words-of (concatenate 'string source (format nil "        JRST LOOP$~%"))))))))
 
+(test an-apostrophe-in-a-body-joins-a-parameter-to-its-neighbour
+  "The kernel's VAR derives the init-table label from the cell name:
+I'CELL with CELL=TOIN is the one symbol ITOIN. Outside a body ' means nothing."
+  (is (equal '(1 2 #o20101 #o20100)
+             (words-of (format nil "RAMVARS=20100~%.DEFINE CELL NAME~%NAME=RAMVARS+[I'NAME-INITS]~%        NAME~%.TERMIN~%INITS:~%ITIB:   .WORD 1~%ITOIN:  .WORD 2~%        CELL TOIN~%        CELL TIB~%"))))
+  (is (search "only inside a macro body" (first (words-of "MOVE R1, A'B")))))
+
 (test macros-nest-and-recursion-stops-at-the-cap
   (is (equal '(#o11 #o12)
              (words-of (format nil ".DEFINE INNER X~%        .WORD X~%.TERMIN~%.DEFINE OUTER X~%        INNER X+1~%        INNER X+2~%.TERMIN~%        OUTER 10~%"))))

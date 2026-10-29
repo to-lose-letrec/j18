@@ -79,6 +79,38 @@ inside the body for the expansion to define."
             (make-macro :name name :parameters (nreverse parameters)
                         :body (nreverse body) :token name-token)))))
 
+;;; Joining. MACRO-10's apostrophe: inside a body, ' is deleted and the
+;;; text on either side becomes one token, so a parameter may be joined
+;;; to a prefix or suffix. The joined text is read again by the lexer and
+;;; must come out as exactly one name or number.
+
+(defun join-text (token)
+  (case (token-type token)
+    (:identifier (token-value token))
+    (:number (format nil "~O" (token-value token)))
+    (t (signal-syntax-error token "' must join two names"))))
+
+(defun join-tokens (tokens)
+  "TOKENS with every ' and its two neighbours replaced by the one token
+their text spells."
+  (let ((out '()))
+    (loop while tokens
+          do (let ((token (pop tokens)))
+               (if (eq (token-type token) :join)
+                   (let ((left (or (pop out) (signal-syntax-error token "' must join two names")))
+                         (right (or (pop tokens) (signal-syntax-error token "' must join two names"))))
+                     (let ((joined (tokenize (concatenate 'string (join-text left) (join-text right)))))
+                       (unless (and (= (length joined) 1)
+                                    (member (token-type (first joined)) '(:identifier :number)))
+                         (signal-syntax-error token (format nil "~A'~A does not join into one name"
+                                                            (join-text left) (join-text right))))
+                       (let ((copy (copy-token left)))
+                         (setf (token-type copy) (token-type (first joined))
+                               (token-value copy) (token-value (first joined)))
+                         (push copy out))))
+                   (push token out))))
+    (nreverse out)))
+
 ;;; Invocations.
 
 (defun invocation-line-p (assembly parser)
@@ -130,18 +162,21 @@ stamped with the invocation's line and the expansion's depth."
                  (setf (token-line copy) (token-line name-token)
                        (token-origin copy) depth)
                  copy)))
+        ;; Substitute the parameters, then join across each ', then make
+        ;; the $ symbols private: so I'CELL with CELL=TOIN is ITOIN, and
+        ;; a joined name ending in $ is private like any other.
         (dolist (token (macro-body macro))
           (let ((binding (and (eq (token-type token) :identifier)
                               (assoc (fold (token-value token)) bindings :test #'string=))))
-            (cond (binding
-                   (dolist (argument-token (cdr binding)) (push (stamp argument-token) expansion)))
-                  ((and (eq (token-type token) :identifier)
-                        (> (length (token-value token)) 1)
-                        (char= #\$ (char (token-value token) (1- (length (token-value token))))))
-                   (let ((copy (stamp token)))
-                     (setf (token-value copy) (format nil "~A~D" (token-value token) serial))
-                     (push copy expansion)))
-                  (t (push (stamp token) expansion))))))
+            (if binding
+                (dolist (argument-token (cdr binding)) (push (stamp argument-token) expansion))
+                (push (stamp token) expansion))))
+        (setf expansion (join-tokens (nreverse expansion)))
+        (dolist (token expansion)
+          (when (and (eq (token-type token) :identifier)
+                     (> (length (token-value token)) 1)
+                     (char= #\$ (char (token-value token) (1- (length (token-value token))))))
+            (setf (token-value token) (format nil "~A~D" (token-value token) serial)))))
       ;; Splice: the tokens before the invocation, the expansion, then the
       ;; rest after the invocation's own newline, which the body's last
       ;; newline replaces.
@@ -150,7 +185,7 @@ stamped with the invocation's line and the expansion's depth."
              (start (- at 1 (loop for i from 1 for tok = (peek-token parser (- i)) while (and tok (not (eq (token-type tok) :newline))) count t)))
              (new (concatenate 'simple-vector
                                (subseq tokens 0 (max 0 (1+ start)))
-                               (coerce (nreverse expansion) 'simple-vector)
+                               (coerce expansion 'simple-vector)
                                (subseq tokens at))))
         (setf (parser-tokens parser) new
               (parser-index parser) (max 0 (1+ start)))))))

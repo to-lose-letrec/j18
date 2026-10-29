@@ -72,7 +72,7 @@
 (defun describe-type (type)
   (case type
     (:newline "end of line") (:comma "a comma") (:lparen "(") (:rparen ")")
-    (:lbrace "{") (:rbrace "}") (:lbracket "[") (:rbracket "]") (:colon ":") (:assign "=")
+    (:lbrace "{") (:rbrace "}") (:lbracket "[") (:rbracket "]") (:colon ":") (:assign "=") (:join "'")
     (:identifier "a name") (:number "a number") (:string "a string")
     (t (string-downcase (string type)))))
 

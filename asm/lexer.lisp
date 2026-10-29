@@ -50,6 +50,7 @@
     (#\* . :multiply) (#\/ . :divide)
     (#\& . :and)      (#\! . :or)
     (#\= . :assign)
+    (#\' . :join)                       ; in a macro body, I'NAME joins the text on either side
     (#\{ . :lbrace)   (#\} . :rbrace)     ; register lists: PUSH R6, {R0, R3}
     (#\[ . :lbracket) (#\] . :rbracket))) ; grouping in expressions: #[A+B], unmistakable beside (Rn)
 

@@ -32,7 +32,8 @@ its octal value. Errors are reported as `file:line:column: message` and
 leave no image behind. `-l -` lists to standard output. `.INCLUDE "file"`
 splices a file's text in place, as C's `#include` does, with paths
 relative to the including file; an error inside it names that file and
-its own line.
+its own line. Inside a macro body `'` joins the text on either side into
+one name, so `I'CELL` with `CELL` passed as `TOIN` is `ITOIN`.
 
 ## Running
 
