@@ -24,7 +24,7 @@
 ;;; Statements.
 
 (defstruct stmt
-  line source address (size 0) (words '())
+  line file source address (size 0) (words '())
   kind                          ; :instruction :assign :origin :data :strict :empty
   data)                         ; kind-specific: see below
 
@@ -272,7 +272,7 @@ the error names the non-I form."
 ;;; Pseudo-ops.
 
 (defparameter +pseudo-ops+ '(".WORD" ".BYTE" ".BLKW" ".ASCII" ".ASCIZ" ".SIXBIT" ".NAME" ".STRICT"
-                             ".DEFINE" ".TERMIN" ".ORG" ".END"))
+                             ".DEFINE" ".TERMIN" ".ORG" ".END" ".INCLUDE"))
 
 (defun parse-expression-list (parser)
   (loop collect (parse-expression parser)
@@ -408,7 +408,8 @@ consuming the newline."
   `(handler-case (progn ,@body)
      (assembly-error (e)
        (unless (plusp (error-line e))
-         (setf (slot-value e 'line) (stmt-line ,stmt)))
+         (setf (slot-value e 'line) (stmt-line ,stmt)
+               (slot-value e 'file) (stmt-file ,stmt)))
        (note-error ,assembly e))))
 
 (defun pass-one (assembly tokens lines)
@@ -427,9 +428,10 @@ and .BLKW may use them."
           do (let* ((first (peek-token parser))
                     (end (line-end parser))
                     (stmt (make-stmt :line (token-line first)
+                                     :file (token-file first)
                                      :source (if (token-origin first)
                                                  (render-tokens (subseq (parser-tokens parser) (parser-index parser) end))
-                                                 (or (nth (1- (token-line first)) lines) ""))
+                                                 (or (nth (1- (token-line first)) (gethash (token-file first) lines)) ""))
                                      :address address)))
                (with-line-errors (assembly stmt)
                  (cond
@@ -565,6 +567,64 @@ and .BLKW may use them."
         ((string= op ".NAME")                                   ; exactly two words, space-padded
          (sixbit-words (format nil "~6A" (first args))))))))
 
+;;; .INCLUDE "file": the file's text in place of the line, as C's #include
+;;; splices text. It is done on the token stream before pass one, so an
+;;; included file's tokens keep their own file name and line numbers and
+;;; an error inside it is reported against it. Macros, symbols and the
+;;; location counter flow across the boundary as if the text were one.
+
+(defconstant +include-depth+ 32)
+
+(defun read-source (path)
+  (with-open-file (in path)
+    (let ((text (make-string (file-length in))))
+      (subseq text 0 (read-sequence text in)))))
+
+(defun with-final-newline (source)
+  (if (and (plusp (length source)) (char/= (char source (1- (length source))) #\Newline))
+      (concatenate 'string source (string #\Newline))
+      source))
+
+(defun include-line-p (tokens i)
+  "Do the tokens at I begin a line .INCLUDE ...? A line begins at the
+start or after a newline."
+  (and (eq (token-type (nth i tokens)) :identifier)
+       (string-equal (token-value (nth i tokens)) ".INCLUDE")
+       (or (zerop i) (eq (token-type (nth (1- i) tokens)) :newline))))
+
+(defun splice-includes (assembly tokens lines &key file (depth 0))
+  "TOKENS with every .INCLUDE line replaced by the named file's tokens,
+recursively. LINES, a table from file name to its lines, gains each
+file read, for the listing. A file that cannot be read, an operand that
+is not a string, or nesting past the cap is an error at the directive
+and the line is dropped."
+  (loop with out = '()
+        with i = 0
+        while (< i (length tokens))
+        do (let ((token (nth i tokens)))
+             (if (not (include-line-p tokens i))
+                 (progn (push token out) (incf i))
+                 (let* ((name (nth (1+ i) tokens))
+                        (end (or (position :newline tokens :key #'token-type :start i) (length tokens))))
+                   (handler-case
+                       (cond ((or (null name) (not (eq (token-type name) :string)))
+                              (signal-syntax-error token ".INCLUDE takes a quoted file name" "a string"))
+                             ((>= depth +include-depth+)
+                              (signal-semantic-error token "includes nested deeper than ~D" +include-depth+))
+                             (t
+                              (let* ((path (namestring (merge-pathnames (token-value name)
+                                                                        (if file (directory-namestring file) ""))))
+                                     (source (handler-case (with-final-newline (read-source path))
+                                               (file-error ()
+                                                 (signal-semantic-error token "cannot open ~A" path))))
+                                     (inner (splice-includes assembly (tokenize source :file path) lines
+                                                             :file path :depth (1+ depth))))
+                                (setf (gethash path lines) (source-lines source))
+                                (dolist (tk inner) (push tk out)))))
+                     (assembly-error (e) (note-error assembly e)))
+                   (setf i end))))
+        finally (return (nreverse out))))
+
 (defun check-collisions (assembly)
   "A word placed where an earlier statement already placed one is an
 error naming both lines. .ORG may move backward to fill a gap left on
@@ -580,10 +640,13 @@ stray .ORG would overwrite a slot in silence."
                    (progn
                      (note-error assembly
                                  (make-condition 'semantic-error :line (stmt-line stmt) :column 0
-                                                 :message (format nil "address ~O already holds a word placed at line ~D"
-                                                                  address earlier)))
+                                                 :file (stmt-file stmt)
+                                                 :message (format nil "address ~O already holds a word placed at line ~D~@[ of ~A~]"
+                                                                  address (stmt-line earlier)
+                                                                  (and (not (equal (stmt-file earlier) (stmt-file stmt)))
+                                                                       (or (stmt-file earlier) "the main file")))))
                      (return))                       ; one report per statement
-                   (setf (gethash address owner) (stmt-line stmt)))))))
+                   (setf (gethash address owner) stmt))))))
 
 (defun collect-words (assembly)
   "The image: from the lowest address to the highest, zero where nothing was placed."
@@ -605,22 +668,21 @@ stray .ORG would overwrite a slot in silence."
 (defun assemble-string (source &key strict file)
   "Assemble SOURCE; the result's errors list is empty on success."
   (let* ((assembly (make-assembly :strict strict))
-         (lines (source-lines source))
+         (lines (let ((table (make-hash-table :test 'equal)))
+                  (setf (gethash file table) (source-lines source))
+                  table))
          (predefined (loop for (name . value) in +predefined-symbols+
                            do (define-symbol (assembly-symbols assembly) name value
                                              (make-token :type :identifier :value name :line 0)
                                              :assigned t)))
-         (tokens (handler-case (tokenize (if (and (plusp (length source))
-                                                   (char/= (char source (1- (length source))) #\Newline))
-                                              (concatenate 'string source (string #\Newline))
-                                              source)
-                                          :file file)
+         (tokens (handler-case (tokenize (with-final-newline source) :file file)
                    (error (e)
                      (note-error assembly (make-condition 'syntax-error :line 0 :column 0
                                                                         :message (princ-to-string e)))
                      nil))))
     (declare (ignore predefined))
     (when tokens
+      (setf tokens (splice-includes assembly tokens lines :file file))
       (setf (assembly-statements assembly) (pass-one assembly tokens lines))
       (pass-two assembly)
       (collect-words assembly))
@@ -628,10 +690,7 @@ stray .ORG would overwrite a slot in silence."
     assembly))
 
 (defun assemble-file (path &key strict)
-  (assemble-string (with-open-file (in path)
-                     (let ((text (make-string (file-length in))))
-                       (subseq text 0 (read-sequence text in))))
-                   :strict strict :file (namestring path)))
+  (assemble-string (read-source path) :strict strict :file (namestring path)))
 
 ;;; Output.
 

@@ -18,7 +18,8 @@
   (value  nil)                          ; string for :identifier, integer for :number
   (line   1   :type integer)
   (column 0   :type integer)
-  (origin nil))                         ; nil from the source; a macro expansion's depth otherwise
+  (origin nil)                          ; nil from the source; a macro expansion's depth otherwise
+  (file   nil))                         ; the file the token came from; nil for the main source
 
 (defstruct (lexer (:constructor make-lexer (&key file)))
   (line   1   :type integer)
@@ -53,7 +54,7 @@
     (#\[ . :lbracket) (#\] . :rbracket))) ; grouping in expressions: #[A+B], unmistakable beside (Rn)
 
 (defun tok (lexer type &optional value (column (lexer-column lexer)))
-  (make-token :type type :value value :line (lexer-line lexer) :column column))
+  (make-token :type type :value value :line (lexer-line lexer) :column column :file (lexer-file lexer)))
 
 (defun advance (lexer n)
   (incf (lexer-column lexer) n))

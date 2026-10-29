@@ -257,6 +257,27 @@ several, separated by whitespace or commas. An operator always joins."
   (is (search "not a mnemonic" (first (words-of "MOVME R1, 5"))))
   (is (search "not a mnemonic" (first (words-of "MOVIE R1, #5")))))
 
+(test include-splices-a-file-in-place-under-its-own-name-and-lines
+  ;; .INCLUDE is C's #include: the file's text stands where the line was,
+  ;; so its words land at the location counter, its symbols are the
+  ;; includer's, and a macro defined in it expands outside it. What the
+  ;; splice keeps is provenance: an error inside the file names that file
+  ;; and its own line, not the includer's.
+  (let ((dir (uiop:temporary-directory)))
+    (with-open-file (out (merge-pathnames "inc.s" dir) :direction :output :if-exists :supersede)
+      (format out ".DEFINE TWO~%~T2~%.TERMIN~%INSIDE:~T1~%~TMOVE R1,~%"))
+    (with-open-file (out (merge-pathnames "main.s" dir) :direction :output :if-exists :supersede)
+      (format out "~T.ORG 100~%~T.INCLUDE \"inc.s\"~%~TTWO~%~TINSIDE~%"))
+    (let* ((assembly (assemble-file (merge-pathnames "main.s" dir)))
+           (errors (assembly-errors assembly)))
+      (is (= 1 (length errors)))
+      (is (= 5 (error-line (first errors))) "the included file's own line")
+      (is (search "inc.s" (error-file (first errors))))
+      (is (equal '(1 2 #o100) (coerce (assembly-words assembly) 'list))
+          "its word, the macro's word, its symbol's value"))
+    (let ((errors (words-of (format nil "~T.INCLUDE \"no-such-file.s\"~%"))))
+      (is (search "cannot open" (first errors))))))
+
 (test placing-a-word-on-an-occupied-address-is-an-error
   ;; A backward .ORG into a gap is how the slots are laid below a ROM
   ;; assembled from 100, so it is legal; landing on a word already placed

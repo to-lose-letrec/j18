@@ -44,7 +44,7 @@ defaulted from the source; a usage error for anything else."
 
 (defun report (file error)
   (format *error-output* "~A:~D:~D: ~A~@[, expected ~A~]~%"
-          file (error-line error) (error-column error) (error-message error)
+          (or (error-file error) file) (error-line error) (error-column error) (error-message error)
           (and (typep error 'syntax-error) (error-expected error))))
 
 (defun sorted-symbols (assembly)

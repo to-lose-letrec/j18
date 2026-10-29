@@ -39,26 +39,30 @@
 (define-condition assembly-error (error)
   ((line    :initarg :line    :reader error-line)
    (column  :initarg :column  :reader error-column)
-   (message :initarg :message :reader error-message))
+   (message :initarg :message :reader error-message)
+   (file    :initarg :file    :initform nil :reader error-file))   ; an included file; nil = the main source
   (:report (lambda (c s)
-             (format s "line ~D, column ~D: ~A" (error-line c) (error-column c) (error-message c)))))
+             (format s "~@[~A: ~]line ~D, column ~D: ~A"
+                     (error-file c) (error-line c) (error-column c) (error-message c)))))
 
 (define-condition syntax-error (assembly-error)
   ((expected :initarg :expected :initform nil :reader error-expected))
   (:report (lambda (c s)
-             (format s "line ~D, column ~D: ~A~@[, expected ~A~]"
-                     (error-line c) (error-column c) (error-message c) (error-expected c)))))
+             (format s "~@[~A: ~]line ~D, column ~D: ~A~@[, expected ~A~]"
+                     (error-file c) (error-line c) (error-column c) (error-message c) (error-expected c)))))
 
 (define-condition semantic-error (assembly-error) ())
 
 (defun signal-syntax-error (token message &optional expected)
   (error 'syntax-error :line (if token (token-line token) 0)
                        :column (if token (token-column token) 0)
+                       :file (and token (token-file token))
                        :message message :expected expected))
 
 (defun signal-semantic-error (token message &rest args)
   (error 'semantic-error :line (if token (token-line token) 0)
                          :column (if token (token-column token) 0)
+                         :file (and token (token-file token))
                          :message (apply #'format nil message args)))
 
 (defun position-token (parser)

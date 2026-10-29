@@ -29,7 +29,10 @@ is a register machine with PDP blood.
 The image is the dense layout, headerless, from the assembly's origin; the
 symbol file is text, `.ORIGIN` and `.ENTRY` first, then every symbol with
 its octal value. Errors are reported as `file:line:column: message` and
-leave no image behind. `-l -` lists to standard output.
+leave no image behind. `-l -` lists to standard output. `.INCLUDE "file"`
+splices a file's text in place, as C's `#include` does, with paths
+relative to the including file; an error inside it names that file and
+its own line.
 
 ## Running
 

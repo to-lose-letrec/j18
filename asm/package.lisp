@@ -6,7 +6,7 @@
            ;; parser
            #:parser #:make-parser #:peek-token #:peek-type #:consume-token #:last-token
            #:assembly-error #:syntax-error #:semantic-error
-           #:error-line #:error-column #:error-message #:error-expected
+           #:error-line #:error-column #:error-message #:error-expected #:error-file
            #:signal-syntax-error #:signal-semantic-error
            #:expect #:accept #:require-ahead #:forbid-ahead #:token-case
            ;; expressions
