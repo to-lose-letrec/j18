@@ -141,9 +141,12 @@ STR:    .ASCIZ  \"Hello, world!\\n\"
   (is (equal '(#o101670 #o1) (words-of "MOVE R1, (1+2)")))
   (is (equal '(#o101620 #o777773) (words-of "MOVE R1, -5(R2)"))))
 
-(test i-forms-take-a-bare-expression-and-the-rejected-spellings-are-refused
+(test i-forms-take-a-bare-expression-with-a-redundant-hash-allowed-and-the-rejected-spellings-are-refused
   (is (equal '(#o101270 7) (words-of "MOVEI R1, 7")))
   (is (equal '(#o101370 #o1000) (words-of "MOVEI R1, @1000")))
+  ;; A redundant # is accepted: the I already said it.
+  (is (equal (words-of "CAIE R0, 5") (words-of "CAIE R0, #5")))
+  (is (equal (words-of "MOVEI R1, @1000") (words-of "MOVEI R1, @#1000")))
   (let ((errors (words-of "MOVEI R1, 4(R2)")))
     (is (search "write MOVE" (first errors))))
   (is (search "not a mnemonic" (first (words-of "EXCHI R1, 5"))))

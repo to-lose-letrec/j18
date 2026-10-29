@@ -124,9 +124,10 @@
 
 (defun parse-immediate-operand (parser entry aux)
   "An I-form takes a bare expression, optionally with @, and nothing else;
-the error names the non-I form."
+the error names the non-I form. A # after the @ is accepted and says
+nothing the I did not, so CAIE R0, #5 and CAIE R0, 5 are one word."
   (let* ((deferred (accept parser :deferred))
-         (expr (parse-expression parser)))
+         (expr (progn (accept parser :immediate) (parse-expression parser))))
     (forbid-ahead parser '(:lparen)
                   (format nil "an I-form takes a bare expression; write ~A for a register mode"
                           (compose-mnemonic entry aux nil)))
