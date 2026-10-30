@@ -41,7 +41,7 @@ UP6WRD:	JUMPA UPACK6
 
 ; Interrupt slots go through here until a driver, DDT,
 ; or an operating system says otherwise.
-IVEC:	XTRAP	; 40: A DDT breakpoint
+IVECS:	XTRAP	; 40: A DDT breakpoint
 	DISMIS	; 42: Levels, dismissed until something claims them
 	DISMIS	; 44
 	DISMIS	; 46
@@ -107,8 +107,8 @@ CPACK3:	PUSHJ RSP,CPACK
 CPACK:	SOSGE CLEN
 	 JRST CZERO
 	MOVE CCHR,(CP)+
-	CAIL CCHR,141		; Skip if C < "a"
-	 CAILE CCHR,172		; Skip if C <= "z"
+	CAIL CCHR,#141		; Skip if C < "a"
+	 CAILE CCHR,#172	; Skip if C <= "z"
 	  SKIPA R0
 	XOR CCHR,#40
 	SUB CCHR,#40
