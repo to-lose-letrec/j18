@@ -2,3 +2,6 @@
 *~
 .#*
 j18.rom
+rom/*.img
+rom/*.sym
+rom/*.lst
