@@ -9,6 +9,16 @@ UXCSR=10060	; Transmitter status: READY at 17
 UXBUF=10061	; Written: Send
 
 ; The scratch page, at addresses the OS and DDT know
+;
+; The console table is the console, whoever owns it: RAM, so DDT or an
+; OS repoints an entry by storing a new routine's address into it. Cold
+; start fills it from ICONS with the ROM's fixed entries, REMIT, RKEY
+; and RKEYQ at 104-110, never their routines' private labels, so an OS
+; restores the ROM console by storing those addresses back. Any routine
+; installed here keeps the ROM entry rule: arguments and result in SCR1
+; and SCR2 (R0 and R1) as listed, those two clobbered and nothing else,
+; entered by PUSHJ RSP through the entry, left by POPJ RSP. The ROM's
+; UART itself, independent of this table, is REMIT at 104.
 CONTAB=20000
 CKEY=CONTAB+0	; PUSHJ RSP,@CKEY	: Character in SCR1
 CKEYQ=CONTAB+1	; PUSHJ RSP,@CKEYQ	: SCR1 = -1 if a character waits, else 0
@@ -41,6 +51,12 @@ UP6WRD:	JUMPA UPACK6
 
 	.ORG 104
 REMIT:	JUMPA UTXC
+
+	.ORG 106
+RKEY:	JUMPA URXC
+
+	.ORG 110
+RKEYQ:	JUMPA URXQ
 
 ; Interrupt slots go through here until a driver, DDT,
 ; or an operating system says otherwise.
@@ -197,4 +213,86 @@ CUPAK:	MOVE CLTR,CWORD
 UTXC:	SKIPL UXCSR	; Transmitter free? Bit 17 will be set if so.
 	 JRST UTXC
 	MOVEM R0,UXBUF
+	POPJ RSP
+
+; RKEY: Receive one character through the ROM's console UART.
+;
+; The fixed entry at 106, never repointed: the ROM's UART, whoever owns
+; the console. CKEY is the console, whoever owns it; cold start loads
+; RKEY into it, so the two are one entry until DDT or an OS takes
+; CKEY over. An OS calls RKEY before its own console driver is
+; up, or after that driver has failed.
+;
+; Args:
+; 	None.
+; Stack:
+; 	R6 holds the stack pointer. Entered by PUSHJ RSP,RKEY, left by POPJ, net zero.
+;
+; Clobbers:
+; 	R0, R1, by the ROM entry rule. URXC changes only R0 today,
+; 	but a caller may not count on that.
+; Preserves:
+; 	All other registers.
+;
+; Reads:
+; 	URCSR until READY, then URBUF.
+; Writes:
+; 	URTAKE, which consumes the character and clears the receiver's
+; 	ERROR bit; an overrun before the call is cleared, not reported.
+;
+; Blocks:
+; 	Until a character arrives. Polls URCSR; no timeout.
+; Interrupts:
+; 	Leaves the UART's interrupt enables alone and does not coordinate
+; 	with an interrupt-driven driver: called while one owns the
+; 	receiver, the two race for each character and whichever takes it
+; 	first is the only one that sees it. Fit for a panic path, not a
+; 	second console.
+;
+; Returns:
+; 	The character in R0, the low 8 bits, bits 8-17 zero.
+
+URXC:	SKIPL URCSR
+	 JRST URXC
+	MOVE R0,URBUF
+	MOVEM R0,URTAKE
+	POPJ RSP
+
+; RKEYQ: Ask whether a character waits at the ROM's console UART.
+;
+; The fixed entry at 110, never repointed: the ROM's UART, whoever owns
+; the console. CKEYQ is the console, whoever owns it; cold start loads
+; RKEYQ into it, so the two are one entry until DDT or an OS takes
+; CKEYQ over. Pairs with RKEY: a -1 here means the next RKEY returns
+; without waiting.
+;
+; Args:
+; 	None.
+; Stack:
+; 	R6 holds the stack pointer. Entered by PUSHJ RSP,RKEYQ, left by POPJ, net zero.
+;
+; Clobbers:
+; 	R0, R1, by the ROM entry rule. URXQ changes only R0 today,
+; 	but a caller may not count on that.
+; Preserves:
+; 	All other registers.
+;
+; Reads:
+; 	URCSR, once.
+; Writes:
+; 	None. The character stays where it is, for RKEY to take.
+;
+; Blocks:
+; 	Never.
+; Interrupts:
+; 	Leaves the UART's interrupt enables alone. With an interrupt-driven
+; 	driver owning the receiver, a -1 can go stale before the caller
+; 	acts on it, if the driver takes the character first.
+;
+; Returns:
+; 	R0 = -1 if a character waits, else 0.
+
+URXQ:	SETZ R0
+	SKIPGE URCSR	; Char waiting
+	 SETO R0
 	POPJ RSP

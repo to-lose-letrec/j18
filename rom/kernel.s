@@ -76,24 +76,12 @@ CELL=RAMVARS+[I'CELL-INITS]
 ; in lowcore.s, keeping Forth content here.
 .INCLUDE "lowcore.s"
 	
-ICONS:	UKEY
-	UKEYQ
+ICONS:	RKEY
+	RKEYQ
 	REMIT
 	UBLOCK
 	URESUM
-ICONE:	
-	
-; The ROM's console routines: polled, SCR1 in and out, SCR1-SCR3 theirs
-UKEY:	SKIPL URCSR	; Got a char?
-	 JRST UKEY	; Not yet.
-	MOVE SCR1,URBUF
-	MOVEM SCR1,URTAKE	; Consume char
-	POPJ RSP
-
-UKEYQ:	SETZ SCR1
-	SKIPGE URCSR	; Char waiting?
-	 SETO SCR1
-	POPJ RSP
+ICONE:
 
 UBLOCK:	HALT 3		; No disk setup yet
 URESUM:	HALT 4		; No DDT yet, either
