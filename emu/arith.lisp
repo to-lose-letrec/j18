@@ -19,9 +19,13 @@
 (defun write-arithmetic-flags (cpu raw exact width)
   "C from the unsigned view RAW, carry or borrow out of the top bit; V set,
 never cleared, when the signed view EXACT does not fit WIDTH bits."
-  (let ((half (ash 1 (1- width))))
-    (setf (ldb +st-c+ (st cpu)) (if (<= 0 raw (1- (ash 1 width))) 0 1))
-    (unless (<= (- half) exact (1- half))
+  (flet ((fits-unsigned-p (n width)
+           (and (>= n 0) (< n (ash 1 width))))
+         (fits-signed-p (n width)
+           (let ((half (ash 1 (1- width))))
+             (and (>= n (- half)) (< n half)))))
+    (setf (ldb +st-c+ (st cpu)) (if (fits-unsigned-p raw width) 0 1))
+    (unless (fits-signed-p exact width)
       (setf (ldb +st-v+ (st cpu)) 1))))
 
 ;;; 20 ADD, 21 SUB, 22 ADC, 23 SBC: one body, the opcode's low two bits
