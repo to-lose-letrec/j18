@@ -39,6 +39,9 @@ PK6WRD:	JUMPA PACK6
 	.ORG 102
 UP6WRD:	JUMPA UPACK6
 
+	.ORG 104
+REMIT:	JUMPA UTXC
+
 ; Interrupt slots go through here until a driver, DDT,
 ; or an operating system says otherwise.
 IVECS:	XTRAP	; 40: A DDT breakpoint
@@ -159,4 +162,39 @@ CUPAK:	MOVE CLTR,CWORD
 	ADD CLTR,#40
 	LSH CWORD,#6	
 	MOVEM CLTR,(CADDR)+
+	POPJ RSP
+
+; REMIT: Send one character through the ROM's console UART.
+;
+; The fixed entry at 104, never repointed: the ROM's UART, whoever owns
+; the console. CEMIT is the console, whoever owns it; cold start loads
+; REMIT into it, so the two are one entry until DDT or an OS takes
+; CEMIT over. An OS calls REMIT before its own console driver is
+; up, or after that driver has failed.
+;
+; Args:
+; 	R0: The character, right-justified. The UART sends the low 8 bits.
+; Stack:
+; 	R6 holds the stack pointer. Entered by PUSHJ RSP,REMIT, left by POPJ, net zero.
+;
+; Clobbers:
+; 	R0, R1, by the ROM entry rule. UTXC changes neither today,
+; 	but a caller may not count on that.
+; Preserves:
+; 	All other registers.
+;
+; Blocks:
+; 	Until the transmitter is ready. Polls UXCSR; no timeout.
+; Interrupts:
+; 	Leaves the UART's interrupt enables alone and does not coordinate
+; 	with an interrupt-driven driver: called while one is transmitting,
+; 	the output interleaves with its output. Fit for a panic path, not
+; 	a second console.
+;
+; Returns:
+; 	None.
+
+UTXC:	SKIPL UXCSR	; Transmitter free? Bit 17 will be set if so.
+	 JRST UTXC
+	MOVEM R0,UXBUF
 	POPJ RSP
