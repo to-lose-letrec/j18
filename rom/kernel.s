@@ -112,7 +112,7 @@ COLD:	MOVE SCR1,#ICONS	; The console table
 RAMP=20100	; First free word after console table
 
 RTIB=RAMP
-RAMP=RAMP+120	; TIB is 80 cells
+RAMP=RAMP+50	; TIB is 80 characters wide
 
 RWBUF=RAMP
 RAMP=RAMP+4	; WBUF is 4 cells
@@ -121,7 +121,7 @@ RAMVARS=RAMP
 
 ; Initial value block for variables that will need to be in RAM later
 INITS:
-ITIB:	RTIB
+ITIB:	RTIB*2	; TIB needs to hold a *byte* address
 INTIB:	0
 ITOIN:	0
 IBASE:	10	; Note: Octal value. This is base 8, the default.
@@ -210,15 +210,16 @@ NUMBER:	MOVE SCR1,BASE
 	PUSH RSP,SCR1		; BASE sits on the return stack
 	MOVE NCNT,(TOS)
 	MOVE NPTR,3(TOS)
-	MOVE NCHAR,NPTR
+	MOVE NCHAR,NPTR		; NPTR is a byte address, for LDB later
 	ADD NCHAR,NCNT
-	MOVE NCHAR,-1(NCHAR)	; Grab the last character
+	SOS NCHAR		; The last character's byte address
+	LDB NCHAR,(NCHAR)	; Grab the last character
 	CAIE NCHAR,#"."
 	 JRST GOTRDX
 	SOS NCNT
 	MOVE SCR3,#10.
 	MOVEM SCR3,(RSP)
-GOTRDX:	MOVE NCHAR,(NPTR)
+GOTRDX:	LDB NCHAR,(NPTR)
 	CAIE NCHAR,#"-"
 	 JRST NNEG
 	AOS NPTR
@@ -230,7 +231,7 @@ ISNEG:	PUSH RSP,SCR3
 	PUSH RSP,TOS		; Save TOS' address value
 	JUMPLE NCNT,NFAIL
 	SETZ TOS
-NLOOP:	MOVE NCHAR,(NPTR)+
+NLOOP:	LDB NCHAR,(NPTR)+
 	SUB NCHAR,#"0"
 	JUMPL NCHAR,NFAIL
 	CAML NCHAR,2(RSP)	; < radix?
@@ -269,7 +270,7 @@ WORD:	SETZ WLEN
 WCHAR=SCR2
 LSKIP:	CAML WP,(RSP)
 	 JRST WDONE
-	MOVE WCHAR,(WP)
+	LDB WCHAR,(WP)
 	CAIG WCHAR,#40
 	 AOJA WP,LSKIP
 	MOVEM WP,WBUF+3
@@ -277,7 +278,7 @@ COLLCT: AOS WLEN
 	AOS WP
 	CAML WP,(RSP)
 	 JRST WDONE
-	MOVE WCHAR,(WP)
+	LDB WCHAR,(WP)
 	CAILE WCHAR,#40
 	 JRST COLLCT
 	AOS WP
@@ -490,6 +491,16 @@ STORE:	POP DSP,SCR1	; x -> (addr)
 	POP DSP,TOS
 	NEXT
 
+	CODE |C@|,XCFTCH
+CFETCH:	LDB TOS,(TOS)
+	NEXT
+
+	CODE |C!|,XCSTOR
+CSTORE:	POP DSP,SCR1
+	STB SCR1,(TOS)
+	POP DSP,TOS
+	NEXT
+	
 	CODE |+!|,XASTOR
 ASTORE:	POP DSP,SCR1
 	ADDM SCR1,(TOS)

@@ -88,8 +88,13 @@ XSTK:	HALT 70
 
 ; PK6WRD: Pack SIXBIT characters into an 18-bit machine word.
 ;
+; The ASCII side is bytes, as everywhere on the machine; the SIXBIT
+; side is three characters to a word, two words to a name. The two
+; are different formats, not one at two widths.
+;
 ; Args:
-; 	R0: Character pointer. Address of the first of 3 characters, one per cell.
+; 	R0: Character pointer. Byte address (word x 2 + half) of the
+; 	    first of up to 3 ASCII characters.
 ; 	R1: Character count. 0 or negative means no (more) characters.
 ; Stack:
 ; 	R6 holds the stack pointer. Entered by PUSHJ, left by POPJ, net zero.
@@ -100,7 +105,7 @@ XSTK:	HALT 70
 ; 	All other registers.
 ; 
 ; Reads:
-; 	Only the cells `count` numbers, up to 3.
+; 	Only the bytes `count` numbers, up to 3.
 ; Writes:
 ; 	None.
 ; 
@@ -125,7 +130,7 @@ CPACK3:	PUSHJ RSP,CPACK
 
 CPACK:	SOSGE CLEN
 	 JRST CZERO
-	MOVE CCHR,(CP)+
+	LDB CCHR,(CP)+
 	CAIL CCHR,#141		; Skip if C < "a"
 	 CAILE CCHR,#172	; Skip if C <= "z"
 	  SKIPA R0
@@ -140,9 +145,12 @@ CZERO:	LSH CACC,#6
 
 ; UP6WRD: Unpack SIXBIT characters from an 18-bit machine word.
 ;
+; The SIXBIT side is one word of three characters; the ASCII side is
+; bytes, as everywhere on the machine.
+;
 ; Args:
 ; 	R0: A machine word containing 3 SIXBIT characters.
-; 	R1: Starting address of 3 cells.
+; 	R1: Byte address (word x 2 + half) of the first of 3 bytes.
 ; Stack:
 ; 	R6 holds the stack pointer. Entered by PUSHJ, left by POPJ, net zero.
 ; 
@@ -155,7 +163,7 @@ CZERO:	LSH CACC,#6
 ; Reads:
 ; 	None.
 ; Writes:
-; 	Only the 3 cells at R1.
+; 	Only the 3 bytes at R1, 9 bits each.
 ; 	Writes 3 characters, high to low, as ASCII with 40 added.
 ; 	0 is written as a "space" character.
 ; 
@@ -177,7 +185,7 @@ CUPAK:	MOVE CLTR,CWORD
 	LSH CLTR,#-14
 	ADD CLTR,#40
 	LSH CWORD,#6	
-	MOVEM CLTR,(CADDR)+
+	STB CLTR,(CADDR)+
 	POPJ RSP
 
 ; REMIT: Send one character through the ROM's console UART.
