@@ -86,24 +86,27 @@ ICONE:
 UBLOCK:	HALT 3		; No disk setup yet
 URESUM:	HALT 4		; No DDT yet, either
 
-COLD:	MOVE SCR1,#ICONS	; The console table
+; Why MOVEA, then MOVE: ICONS, IVECS and INITS are in ROM, so
+; PC-relative travels with the code. CONTAB, VEC and RAMVARS are
+; fixed addresses, so immediate. (MOVEI is the same word as MOVE #.)
+
+COLD:	MOVEA SCR1,ICONS	; The console table
 	MOVE SCR2,#CONTAB
 	BLT SCR1,CONTAB+[ICONE-ICONS]-1
 
-	MOVE SCR1,#IVECS	; Interrupt vectors
+	MOVEA SCR1,IVECS	; Interrupt vectors
 	MOVE SCR2,#VEC
 	BLT SCR1,VEC+[IVECE-IVECS]-1
 
-	MOVE SCR1,#INITS	; Variables to be copied into RAM
+	MOVEA SCR1,INITS	; Variables to be copied into RAM
 	MOVE SCR2,#RAMVARS
 	BLT SCR1,RAMVARS+[INITE-INITS]-1
 
 	MOVE SCR1,[APR+6]	; The top of memory
 	MOVEM SCR1,MEMTOP
 	MOVEM SCR1,[PI+1]	; ISP: Interrupt stack starts at the top
-	SUB SCR1,#ISTKL
-	MOVEM SCR1,[PI+2]	; ISPLIM, a margin below it
-	MOVE DSP,SCR1		; DSP starts where the margin ends
+	MOVEA DSP,-ISTKL(SCR1)	; DSP starts a margin below the top
+	MOVEM DSP,[PI+2]	; ISPLIM, where the margin ends
 	MOVEA RSP,-DSTKL(DSP)	; Return stack starts below the data stack
 	SPL 0
 	JUMPA QUIT
