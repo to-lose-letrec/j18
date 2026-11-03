@@ -106,6 +106,7 @@ COLD:	MOVEA SCR1,ICONS	; The console table
 	MOVEM SCR1,MEMTOP
 	MOVEM SCR1,[PI+1]	; ISP: Interrupt stack starts at the top
 	MOVEA DSP,-ISTKL(SCR1)	; DSP starts a margin below the top
+	MOVEM DSP,S0		; S0, the data stack's base
 	MOVEM DSP,[PI+2]	; ISPLIM, where the margin ends
 	MOVEA RSP,-DSTKL(DSP)	; Return stack starts below the data stack
 	SPL 0
@@ -131,6 +132,7 @@ IBASE:	10	; Note: Octal value. This is base 8, the default.
 ISTATE:	0
 ILATST:	LASTH
 IDP:	RDICT
+IS0:	0	; Data stack base
 INITE:
 
 RAMP=RAMVARS+[INITE-INITS]
@@ -159,6 +161,31 @@ DODOES:	PUSH RSP,IP
 	NEXT
 
 QUIT:	HALT 0
+
+	CODE |?FOUND|,XQFND
+QFND:	JUMPE TOS,QFERR		; Failure: ( c-addr 0 -- )
+	POP DSP,TOS		; Success: ( n -1 -- n )
+	NEXT
+QFERR:	MOVEA IP,QFTHR
+	NEXT
+QFTHR:	XDROP			; ( c-addr )
+	XDUP XLIT 3 XADD	; ( c-addr c-addr+3 )
+	XFETCH			; ( c-addr addr )
+	XSWAP XFETCH XTYPE
+	XSPACE XLIT "?" XEMIT XCR
+	XABORT
+
+	CODE |?STACK|,XQSTK
+CHKSTK:	CAMLE DSP,S0
+	 JRST STKERR
+	NEXT
+STKERR:	MOVE DSP,S0
+	MOVEA IP,STKTHR
+	NEXT
+STKTHR:	XPDOTQ
+	.ASCIC |STACK EMPTY|
+	XCR
+	XABORT
 
 	CODE |LIT|,XLIT
 LIT:	PUSH DSP,TOS
@@ -214,6 +241,20 @@ ACROUT:	CAMN TOS,(DSP)
 	MOVE SCR1,#10
 	PUSHJ RSP,@CEMIT
 	JRST ACLOOP
+
+
+	CODE |(.")|,XPDOTQ
+PDOTQ:	PUSH DSP,TOS
+	MOVE TOS,IP
+	ADD TOS,TOS	; TOS := IP*2, a byte address
+	LDB SCR1,(TOS)+
+	PUSH DSP,TOS
+	MOVE TOS,SCR1
+	MOVE IP,(DSP)	; IP := (c-addr2 + u + 1) / 2
+	ADD IP,TOS	; Past the text
+	AOS IP
+	LSH IP,#-1	; Thread resumes here
+	JRST TYPE	; TYPE's NEXT suffices!
 
 
 	CODE |KEY|,XKEY
@@ -309,7 +350,7 @@ NFAIL:	POP RSP,TOS		; Restore the addr
 	
 WBUF=RWBUF
 WP=SCR1
-WLIM=SCR2	
+WLIM=SCR2
 WLEN=SCR3
 	CODE |WORD|,XWORD
 WORD:	SETZ WLEN
@@ -358,6 +399,12 @@ WDONE:	MOVE WLIM,WP
 	POP RSP,R0
 	NEXT
 
+IMMCOL |LITERAL|,XLITRL
+	XLIT   XLIT
+	XCOMMA XCOMMA
+	XEXIT
+
+
 H=SCR1
 T=SCR2
 	CODE |FIND|,XFIND	; ( c-addr -- c-addr 0 | cfa 1 | cfa -1 )
@@ -388,6 +435,10 @@ MATCH:	MOVEA T,4(H)		; CFA
 	 MOVN TOS,TOS
 	NEXT
 
+
+	CODE |ABORT|,XABORT
+ABORT:	MOVE DSP,S0
+	JRST QUIT
 
 	CODE |EXIT|,XEXIT
 EXIT:	POP RSP,IP
@@ -650,7 +701,7 @@ VAR |BASE|,XBASE,BASE
 VAR |STATE|,XSTATE,STATE
 VAR |LATEST|,XLATST,LATST
 VAR |DP|,XDP,DP
-
+VAR |S0|,XS0,S0
 
 CONST |BL|,XBL
 	40
