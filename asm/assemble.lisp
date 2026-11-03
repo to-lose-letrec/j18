@@ -272,7 +272,7 @@ nothing the I did not, so CAIE R0, #5 and CAIE R0, 5 are one word."
 
 ;;; Pseudo-ops.
 
-(defparameter +pseudo-ops+ '(".WORD" ".BYTE" ".BLKW" ".ASCII" ".ASCIZ" ".SIXBIT" ".NAME" ".STRICT"
+(defparameter +pseudo-ops+ '(".WORD" ".BYTE" ".BLKW" ".ASCII" ".ASCIZ" ".ASCIC" ".SIXBIT" ".NAME" ".STRICT"
                              ".DEFINE" ".TERMIN" ".ORG" ".END" ".INCLUDE"))
 
 (defun parse-expression-list (parser)
@@ -289,15 +289,19 @@ nothing the I did not, so CAIE R0, #5 and CAIE R0, 5 are one word."
                  (if (string= op ".WORD") (length items) (ceiling (length items) 2)))))
       ((string= op ".BLKW")
        (values (list op (parse-expression parser)) :evaluate))
-      ((member op '(".ASCII" ".ASCIZ" ".SIXBIT" ".NAME") :test #'string=)
+      ((member op '(".ASCII" ".ASCIZ" ".ASCIC" ".SIXBIT" ".NAME") :test #'string=)
        (let* ((string-token (expect parser :string "a string"))
               (text (token-value string-token)))
+         ;; .ASCIC's count is its first byte, 9 bits, as COUNT reads it.
+         (when (and (string= op ".ASCIC") (> (length text) #o777))
+           (signal-semantic-error string-token ".ASCIC takes at most 511 characters; the count is one byte"))
          ;; .NAME keeps the first six characters: a Forth header matches on
          ;; the length word and these two words, so 0BRANCH and 0BRANCX
          ;; differ only by what follows, as in FOURTH.
          (values (list op (if (string= op ".NAME") (subseq text 0 (min 6 (length text))) text))
                  (cond ((string= op ".ASCII") (ceiling (length text) 2))
                        ((string= op ".ASCIZ") (ceiling (1+ (length text)) 2))
+                       ((string= op ".ASCIC") (ceiling (1+ (length text)) 2))
                        ((string= op ".NAME") 2)
                        (t (ceiling (length text) 3))))))
       ((string= op ".STRICT") (values (list op) 0)))))
@@ -571,6 +575,8 @@ and .BLKW may use them."
          (pack-bytes (map 'list #'char-code (first args))))
         ((string= op ".ASCIZ")
          (pack-bytes (append (map 'list #'char-code (first args)) '(0))))
+        ((string= op ".ASCIC")                                  ; the count byte, then the text
+         (pack-bytes (cons (length (first args)) (map 'list #'char-code (first args)))))
         ((string= op ".SIXBIT")
          (sixbit-words (first args)))
         ((string= op ".NAME")                                   ; exactly two words, space-padded

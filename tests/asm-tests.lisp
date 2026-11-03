@@ -173,6 +173,11 @@ STR:    .ASCIZ  \"Hello, world!\\n\"
   (is (equal '(0 0 0) (words-of ".BLKW 3")))
   (is (equal '(#o101102 #o103000) (words-of ".ASCII \"ABC\"")))
   (is (equal '(#o101102 #o000000) (words-of ".ASCIZ \"AB\"")))         ; the NUL, then padding
+  (is (equal '(#o002101 #o102000) (words-of ".ASCIC \"AB\"")))         ; the count byte, then the text, padded
+  (is (equal '(#o003101 #o102103) (words-of ".ASCIC \"ABC\"")))        ; odd length fills the last word
+  (is (equal '(#o000000) (words-of ".ASCIC \"\"")))                    ; empty: the count alone
+  (is (= 256 (length (words-of (format nil ".ASCIC \"~A\"" (make-string 511 :initial-element #\A)))))) ; 511 fits the 9-bit count
+  (is (search "at most 511" (first (words-of (format nil ".ASCIC \"~A\"" (make-string 512 :initial-element #\A))))))
   (is (equal '(#o414243 #o440000) (words-of ".SIXBIT \"ABCD\"")))     ; ASCII - 40, three per word, space padded
   (let ((assembly (assemble-string (format nil ".=1000~%A: .WORD 5~%"))))
     (is (= #o1000 (assembly-origin assembly)))
