@@ -26,7 +26,7 @@ LINK=0
 	FLAGS+[.LENGTH NAME]
 	LINK
 LINK=.-2
-	.NAME NAME		; Remember that a SIXBIT name takes two words
+	.NAME NAME	; Remember that a SIXBIT name takes two words
 .TERMIN
 
 BODY=SCR1
@@ -83,8 +83,8 @@ ICONS:	RKEY
 	URESUM
 ICONE:
 
-UBLOCK:	HALT 3		; No disk setup yet
-URESUM:	HALT 4		; No DDT yet, either
+UBLOCK:	HALT 3	; No disk setup yet
+URESUM:	HALT 4	; No DDT yet, either
 
 ; Why MOVEA, then MOVE: ICONS, IVECS and INITS are in ROM, so
 ; PC-relative travels with the code. CONTAB, VEC and RAMVARS are
