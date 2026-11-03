@@ -1,3 +1,11 @@
 #!/bin/sh
-exec sbcl --noinform --no-sysinit --no-userinit --disable-debugger \
+# At a terminal, keys go straight to the UART and the Forth does the echo.
+case " $* " in *" -i "*) raw= ;; *) [ -t 0 ] && raw=y ;; esac
+if [ -n "$raw" ]; then
+    saved=$(stty -g)
+    trap 'stty "$saved"' EXIT
+    trap 'exit 130' INT TERM
+    stty -icanon -echo
+fi
+sbcl --noinform --no-sysinit --no-userinit --disable-debugger \
      --load "$(dirname "$0")/../driver/run.lisp" --end-toplevel-options j18 "$@"
