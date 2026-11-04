@@ -597,6 +597,21 @@ PDOES:	MOVE SCR1,LATST
 	POP RSP,IP
 	NEXT
 
+; This is the assembled value of the first word of "JSP DTHRD,@#DODOES",
+; which is two machine words if you write it out, and XLIT only
+; handles one.
+;
+; The operand that follows is the "DODOES" part.
+;
+; Not *exactly* a magic number, but close.
+JSPDT=051370
+
+IMMCOL |DOES>|,XDOES
+	XLIT XPDOES XCOMMA
+	XLIT JSPDT XCOMMA
+	XLIT DODOES XCOMMA
+	XEXIT
+
 
 	CODE |ABORT|,XABORT
 ABORT:	MOVE DSP,S0
