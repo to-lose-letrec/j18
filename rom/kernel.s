@@ -549,6 +549,25 @@ MATCH:	MOVEA T,4(H)		; CFA
 	NEXT
 
 
+IMMCOL |IF|,XIF
+	XLIT XZBRCH XCOMMA	; Compile 0BRANCH
+	XHERE			; Put HERE addr on the stack
+	XLIT 0 XCOMMA		; Compile a placeholder
+	XEXIT
+
+IMMCOL |ELSE|,XELSE
+	XLIT XBRCH XCOMMA
+	XHERE			; ( p1-addr p2-addr )
+	XLIT 0 XCOMMA
+	XSWAP XTHEN		; ( p2-addr p1-addr )
+	XEXIT
+
+IMMCOL |THEN|,XTHEN
+	XHERE			; ( addr target )
+	XSWAP XSTORE		; ( target addr )
+	XEXIT
+
+
 	CODE |ABORT|,XABORT
 ABORT:	MOVE DSP,S0
 	JRST QUIT
