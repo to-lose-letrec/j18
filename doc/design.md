@@ -813,6 +813,7 @@ Not yet discussed: interrupts and traps, I/O, privilege modes.
 
 | Date | Decision |
 | --- | --- |
+| 2026-11-03 | MOD, INVERT and NEGATE built. MOD is floored to match /: a nonzero remainder whose sign differs from the divisor's has the divisor added, so (a b /) times b plus a b MOD gives back a. INVERT is SETCAM in mode 0, NEGATE is MOVN. Status: 75 of 104. |
 | 2026-11-03 | / built, floored as FOURTH's is (Cells and bytes): IDIV, then one off the quotient when a nonzero remainder's sign differs from the divisor's. \* fixed: it was MUL, which writes the pair, so from TOS the low word of the product landed in IP and the thread ran off; it is IMUL. / and UM/MOD share one DIVISION BY ZERO abort. Status: 72 of 104. |
 | 2026-11-03 | The dictionary is byte-granular (Characters are bytes): DP, an exposed variable, now holds the byte address of the next free byte. C, stores there and adds one; , ALLOT and HERE round up to the next whole word, so bytes from C, pack two to a word and COUNT reads them. Chosen over a word address with a hidden half bit, which a DP ! would leave stale. C, is a colon word; ? built. Status: 71 of 104. |
 | 2026-11-03 | .S built: the depth in angle brackets, then the stack bottom first, by DEPTH and PICK with a counter, leaving the stack as it was. The numbers-out group is complete. Status: 69 of 104. |
