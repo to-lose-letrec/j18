@@ -107,6 +107,12 @@ COLD:	MOVEA SCR1,ICONS	; The console table
 	MOVEM SCR1,[PI+1]	; ISP: Interrupt stack starts at the top
 	MOVEA DSP,-ISTKL(SCR1)	; DSP starts a margin below the top
 	MOVEM DSP,S0		; S0, the data stack's base
+	MOVE SCR1,DSP
+	SUB SCR1,#DSTKL
+	SUB SCR1,#RSTKL
+	CAILU SCR1,#377777
+	 MOVE SCR1,#377777    	; Cap at the byte address ceiling if it's greater
+	MOVEM SCR1,LIMIT	; LIMIT := S0 - DSTKL - RSTKL
 	MOVEM DSP,[PI+2]	; ISPLIM, where the margin ends
 	MOVEA RSP,-DSTKL(DSP)	; Return stack starts below the data stack
 	SPL 0
@@ -133,10 +139,12 @@ ISTATE:	0
 ILATST:	LASTH
 IDP:	RDICT*2	; DP also needs a byte address
 IS0:	0	; Data stack base
+ILIMIT:	0	; Upper limit for the dictionary
 INITE:
 
 RAMP=RAMVARS+[INITE-INITS]
-RDICT=RAMP	; Dictionary grows from here
+RDICT=RAMP			; Dictionary grows from here
+LIMIT=RAMVARS+[ILIMIT-INITS]	; Dictionary must stop here
 
 DOCOL:	PUSH RSP,IP
 	MOVE IP,BODY
@@ -590,11 +598,29 @@ IMMCOL |REPEAT|,XRPT
 	XAGAIN XTHEN
 	XEXIT
 
+; Several words need to be conscious of dictionary space
+XENSUR:	CFA DOCOL		; ( n -- )
+	XHERE XADD
+	XLIT LIMIT XFETCH XUGTHN
+	XZBRCH ENSOUT
+SPCERR:	XPDOTQ
+	.ASCIC |DICTIONARY FULL|
+	XCR
+	XABORT
+ENSOUT:	XEXIT
+
+
 ; This is the JSP constant, the spelling of which is
 ; 'JSP BODY,@#routine', with BODY in R0.
 JSPCON=050370
 
 COLON |(HEAD)|,XPHEAD
+	XLIT WBUF XFETCH
+	XONEM XLIT 37 XULTHN
+	XZBRCH PHERR
+
+	XLIT 6 XENSUR	; Check if we have dictionary space enough
+
 	XHERE
 	XLIT WBUF XFETCH XCOMMA		; WBUF's count, plus any flags
 	XLATST XFETCH XCOMMA		; LATEST's current contents (the link)
@@ -711,15 +737,12 @@ COLON |C,|,XCCOMA
 	XLIT 1 XDP XASTOR
 	XEXIT
 
-	CODE |ALLOT|,XALLOT
-ALLOT:	MOVE NXTW,DP
-	AOS NXTW
-	LSH NXTW,#-1
-	ADD NXTW,TOS
-	LSH NXTW,#1
-	MOVEM NXTW,DP
-	POP DSP,TOS
-	NEXT
+COLON |ALLOT|,XALLOT
+	XDUP XENSUR	; ( n )
+	XHERE XADD	; ( here+n )
+	XTMUL		; ( (here+n)*2 )
+	XDP XSTORE	; ( )
+	XEXIT
 
 IMMCOL |(|,XOPENP
 	XLIT ")" XPARSE
