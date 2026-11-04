@@ -63,7 +63,7 @@ LBL:
 .TERMIN
 
 .DEFINE VAR  NAME,LBL,CELL
-	DEFW NAME,LBL,DOVAR
+	DEFW NAME,LBL,DOCON
 CELL=RAMVARS+[I'CELL-INITS]
 	CELL
 .TERMIN
@@ -147,7 +147,7 @@ DOCON:	PUSH DSP,TOS
 	NEXT
 
 DOVAR:	PUSH DSP,TOS
-	MOVE TOS,(BODY)		; Its address
+	MOVE TOS,BODY		; Its address
 	NEXT
 
 ; Any case of 'JSP DTHRD,DODOES' is going here, and R1
@@ -590,12 +590,43 @@ IMMCOL |REPEAT|,XRPT
 	XAGAIN XTHEN
 	XEXIT
 
+; This is the JSP constant, the spelling of which is
+; 'JSP BODY,@#routine', with BODY in R0.
+JSPCON=050370
+
+COLON |(HEAD)|,XPHEAD
+	XHERE
+	XLIT WBUF XFETCH XCOMMA		; WBUF's count, plus any flags
+	XLATST XFETCH XCOMMA		; LATEST's current contents (the link)
+	XLIT WBUF+1 XFETCH XCOMMA	; WBUF+1, the first SIXBIT word
+	XLIT WBUF+2 XFETCH XCOMMA	; WBUF+2, the second SIXBIT word
+	XLIT JSPCON XCOMMA		; The JSP constant
+	XSWAP		; ( here addr )
+	XCOMMA		; The routine's address; ( here )
+	XLATST XSTORE	; ( )
+	XEXIT
+
+PHERR:	XPDOTQ
+	.ASCIC |NAME LENGTH ERROR|
+	XCR
+	XABORT
+
+COLON |(NAME)|,XPNAME
+	XBL XWORD
+	XDROP
+	XEXIT
 
 	CODE |(DOES>)|,XPDOES
 PDOES:	MOVE SCR1,LATST
 	MOVEM IP,5(SCR1)
 	POP RSP,IP
 	NEXT
+
+COLON |CREATE|,XCREAT
+	XPNAME
+	XLIT DOVAR
+	XPHEAD
+	XEXIT
 
 ; This is the assembled value of the first word of "JSP DTHRD,@#DODOES",
 ; which is two machine words if you write it out, and XLIT only
