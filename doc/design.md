@@ -813,6 +813,7 @@ Not yet discussed: interrupts and traps, I/O, privilege modes.
 
 | Date | Decision |
 | --- | --- |
+| 2026-11-04 | ' and \['\] built as FOURTH has them. ' is BL WORD FIND ?FOUND, leaving the xt or aborting with the name and ?; \['\] is immediate, ' then LITERAL, so it lays down LIT and the xt. Status: 79 of 104. |
 | 2026-11-03 | UM\* built on MULU, the low word pushed and the high word in TOS. UM/MOD moved from DIV to DIVU, so it is exact whenever the quotient fits in 18 bits, the high word below the divisor, and every UM\* product divides back; on DIV it was exact only below 400000. A quotient that does not fit aborts with DIVISION OVERFLOWED: ND is sticky and an IDIV in / or MOD can leave it set, so a JFCL 4 to the next instruction clears it ahead of the divide and a second JFCL 4 tests it after. The MULU and DIVU sentence in Cells and bytes now holds as written. Status: 77 of 104. |
 | 2026-11-03 | U< built on CAMLU, the unsigned compare, so FOURTH's flip of both sign bits before a signed compare is not needed. U> built anyway beside it on CAMGU and joins the built-anyway sentence. Status: 76 of 104. |
 | 2026-11-03 | MOD, INVERT and NEGATE built. MOD is floored to match /: a nonzero remainder whose sign differs from the divisor's has the divisor added, so (a b /) times b plus a b MOD gives back a. INVERT is SETCAM in mode 0, NEGATE is MOVN. Status: 75 of 104. |

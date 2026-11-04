@@ -536,6 +536,15 @@ EXEC:	MOVE SCR1,TOS
 	POP DSP,TOS
 	JUMPA (SCR1)	; No NEXT: The target runs on its own
 
+IMMCOL |[']|,XBTICK
+	XTICK XLITRL
+	XEXIT
+
+COLON |'|,XTICK
+	XBL XWORD
+	XFIND XQFND
+	XEXIT
+
 ; Using NXTW to mean "next whole word"
 NXTW=SCR1
 	CODE |HERE|,XHERE
