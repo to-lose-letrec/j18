@@ -161,12 +161,12 @@ DOVAR:	PUSH DSP,TOS
 	MOVE TOS,BODY		; Its address
 	NEXT
 
-; Any case of 'JSP DTHRD,DODOES' is going here, and R1
+; Any case of 'JSP DTHD,DODOES' is going here, and R1
 ; refers to the DOES> thread.
-DTHRD=R1
+DTHD=R1
 
 DODOES:	PUSH RSP,IP
-	MOVE IP,DTHRD		; The DOES> thread, right after the parent's JSP
+	MOVE IP,DTHD		; The DOES> thread, right after the parent's JSP
 	PUSH DSP,TOS
 	MOVE TOS,BODY		; The child's body, right after its JSP
 	NEXT
@@ -205,9 +205,9 @@ COLON |?|,XQMARK
 QFND:	JUMPE TOS,QFERR		; Failure: ( c-addr 0 -- )
 	POP DSP,TOS		; Success: ( n -1 -- n )
 	NEXT
-QFERR:	MOVEA IP,QFTHR
+QFERR:	MOVEA IP,QFTHD
 	NEXT
-QFTHR:	XDROP			; ( c-addr )
+QFTHD:	XDROP			; ( c-addr )
 	XDUP XLIT 3 XADD	; ( c-addr c-addr+3 )
 	XFETCH			; ( c-addr addr )
 	XSWAP XFETCH XTYPE
@@ -219,9 +219,9 @@ CHKSTK:	CAMLE DSP,S0
 	 JRST STKERR
 	NEXT
 STKERR:	MOVE DSP,S0
-	MOVEA IP,STKTHR
+	MOVEA IP,STKTHD
 	NEXT
-STKTHR:	XPDOTQ
+STKTHD:	XPDOTQ
 	.ASCIC |STACK EMPTY|
 	XCR
 	XABORT
@@ -681,7 +681,7 @@ COLON |CREATE|,XCREAT
 	XPHEAD
 	XEXIT
 
-; This is the assembled value of the first word of "JSP DTHRD,@#DODOES",
+; This is the assembled value of the first word of "JSP DTHD,@#DODOES",
 ; which is two machine words if you write it out, and XLIT only
 ; handles one.
 ;
@@ -733,9 +733,9 @@ EXIT:	POP RSP,IP
 QUIT:	MOVE RSP,S0	; Compute RSP from S0, as COLD sets it
 	MOVEA RSP,-DSTKL(RSP)
 	SETZM STATE
-	MOVEA IP,QTHRD
+	MOVEA IP,QTHD
 	NEXT
-QTHRD:	XTIB XFETCH XLIT 80. XACCPT
+QTHD:	XTIB XFETCH XLIT 80. XACCPT
 	XNTIB XSTORE
 	XFALSE XTOIN XSTORE
 	XINTR
@@ -747,7 +747,7 @@ QCOMP:	XPDOTQ
 QOK:	XPDOTQ
 	.ASCIC | ok|
 QRPT:	XCR
-	XBRCH QTHRD
+	XBRCH QTHD
 
 	CODE |EXECUTE|,XEXEC
 EXEC:	MOVE SCR1,TOS
