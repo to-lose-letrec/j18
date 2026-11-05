@@ -1,6 +1,6 @@
 ; kernel.s - The machine Forth which also acts as a boot program
 ; and early execution environment for the J18.
-
+;
 ; These are general-purpose scratch registers.
 ;
 ; The one contract they must honor is that they are "dead" between
@@ -669,6 +669,30 @@ IMMCOL |DOES>|,XDOES
 	XLIT DODOES XCOMMA
 	XEXIT
 
+XSMDGE:	MOVE SCR1,LATST
+	MOVE SCR2,#200000
+	XORM SCR2,(SCR1)
+	NEXT
+
+COLON |:|,XCOL
+	XPNAME
+	XLIT DOCOL
+	XPHEAD
+	XSMDGE
+	XRBRC
+	XEXIT
+
+IMMCOL |;|,XSEMI
+	XLIT XEXIT XCOMMA
+	XSMDGE
+	XLBRC
+	XEXIT
+
+	CODE |IMMEDIATE|,XIMMED
+IMMED:	MOVE SCR1,LATST
+	MOVE SCR2,#400000
+	IORM SCR2,(SCR1)
+	NEXT
 
 	CODE |ABORT|,XABORT
 ABORT:	MOVE DSP,S0
