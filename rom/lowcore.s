@@ -13,12 +13,12 @@ UXBUF=10061	; Written: Send
 ; The console table is the console, whoever owns it: RAM, so DDT or an
 ; OS repoints an entry by storing a new routine's address into it. Cold
 ; start fills it from ICONS with the ROM's fixed entries, REMIT, RKEY
-; and RKEYQ at 104-110, never their routines' private labels, so an OS
+; and RKEYQ at 106-112, never their routines' private labels, so an OS
 ; restores the ROM console by storing those addresses back. Any routine
 ; installed here keeps the ROM entry rule: arguments and result in SCR1
 ; and SCR2 (R0 and R1) as listed, those two clobbered and nothing else,
 ; entered by PUSHJ RSP through the entry, left by POPJ RSP. The ROM's
-; UART itself, independent of this table, is REMIT at 104.
+; UART itself, independent of this table, is REMIT at 106.
 CONTAB=20000
 CKEY=CONTAB+0	; PUSHJ RSP,@CKEY	: Character in SCR1
 CKEYQ=CONTAB+1	; PUSHJ RSP,@CKEYQ	: SCR1 = -1 if a character waits, else 0
@@ -50,12 +50,15 @@ PK6WRD:	JUMPA PACK6
 UP6WRD:	JUMPA UPACK6
 
 	.ORG 104
-REMIT:	JUMPA UTXC
+WRDEMT:	JUMPA ROTPT6
 
 	.ORG 106
-RKEY:	JUMPA URXC
+REMIT:	JUMPA UTXC
 
 	.ORG 110
+RKEY:	JUMPA URXC
+
+	.ORG 112
 RKEYQ:	JUMPA URXQ
 
 ; Interrupt slots go through here until a driver, DDT,
@@ -188,9 +191,54 @@ CUPAK:	MOVE CLTR,CWORD
 	STB CLTR,(CADDR)+
 	POPJ RSP
 
+; WRDEMT: Print one machine word as six octal digits.
+;
+; The fixed entry at 104. Always six digits, zero-padded, high digit
+; first: no sign, no spaces, and BASE plays no part. Output goes
+; through CEMIT, so it reaches the console, whoever owns it.
+;
+; Args:
+; 	R0: The word to print.
+; Stack:
+; 	R6 holds the stack pointer. Entered by PUSHJ RSP,WRDEMT, left by POPJ, net zero.
+;
+; Clobbers:
+; 	R0, R1, by the ROM entry rule, as CEMIT may.
+; Preserves:
+; 	All other registers.
+;
+; Reads:
+; 	None.
+; Writes:
+; 	None, beyond the six characters sent to CEMIT.
+;
+; Blocks:
+; 	As CEMIT does, once per digit.
+;
+; Returns:
+; 	None.
+
+ROTPT6:	PUSH RSP,R2
+	MOVE R2,R0
+	PUSHJ RSP,ROTPT
+	PUSHJ RSP,ROTPT
+	PUSHJ RSP,ROTPT
+	PUSHJ RSP,ROTPT
+	PUSHJ RSP,ROTPT
+	PUSHJ RSP,ROTPT
+	POP RSP,R2
+	POPJ RSP
+
+ROTPT:	ROT R2,#3
+	MOVE R0,R2
+	AND R0,#7
+	ADD R0,#"0"
+	PUSHJ RSP,@CEMIT
+	POPJ RSP
+
 ; REMIT: Send one character through the ROM's console UART.
 ;
-; The fixed entry at 104, never repointed: the ROM's UART, whoever owns
+; The fixed entry at 106, never repointed: the ROM's UART, whoever owns
 ; the console. CEMIT is the console, whoever owns it; cold start loads
 ; REMIT into it, so the two are one entry until DDT or an OS takes
 ; CEMIT over. An OS calls REMIT before its own console driver is
@@ -225,7 +273,7 @@ UTXC:	SKIPL UXCSR	; Transmitter free? Bit 17 will be set if so.
 
 ; RKEY: Receive one character through the ROM's console UART.
 ;
-; The fixed entry at 106, never repointed: the ROM's UART, whoever owns
+; The fixed entry at 110, never repointed: the ROM's UART, whoever owns
 ; the console. CKEY is the console, whoever owns it; cold start loads
 ; RKEY into it, so the two are one entry until DDT or an OS takes
 ; CKEY over. An OS calls RKEY before its own console driver is
@@ -268,7 +316,7 @@ URXC:	SKIPL URCSR
 
 ; RKEYQ: Ask whether a character waits at the ROM's console UART.
 ;
-; The fixed entry at 110, never repointed: the ROM's UART, whoever owns
+; The fixed entry at 112, never repointed: the ROM's UART, whoever owns
 ; the console. CKEYQ is the console, whoever owns it; cold start loads
 ; RKEYQ into it, so the two are one entry until DDT or an OS takes
 ; CKEYQ over. Pairs with RKEY: a -1 here means the next RKEY returns
