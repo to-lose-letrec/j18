@@ -86,9 +86,12 @@ ICONE:
 UBLOCK:	HALT 3	; No disk setup yet
 URESUM:	HALT 4	; No DDT yet, either
 
-; Why MOVEA, then MOVE: ICONS, IVECS and INITS are in ROM, so
-; PC-relative travels with the code. CONTAB, VEC and RAMVARS are
-; fixed addresses, so immediate. (MOVEI is the same word as MOVE #.)
+; Why MOVEA, then MOVE #: both load an address, not what's stored
+; there (plain MOVE would load the word). MOVEA stores a distance
+; from the PC, right for ICONS, IVECS and INITS, which move with
+; the ROM image. CONTAB, VEC and RAMVARS are fixed, so # stores
+; the address itself; MOVEA would work only while the code stays
+; where it was assembled. (MOVEI is the same word as MOVE #.)
 
 COLD:	MOVEA SCR1,ICONS	; The console table
 	MOVE SCR2,#CONTAB
