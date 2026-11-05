@@ -23,7 +23,8 @@ CONTAB=20000
 CKEY=CONTAB+0	; PUSHJ RSP,@CKEY	: Character in SCR1
 CKEYQ=CONTAB+1	; PUSHJ RSP,@CKEYQ	: SCR1 = -1 if a character waits, else 0
 CEMIT=CONTAB+2	; PUSHJ RSP,@CEMIT	: Character from SCR1
-CBLOCK=CONTAB+3	; PUSHJ RSP,@CBLOCK	: Block # in SCR1, buffer addr in SCR2
+CBLOCK=CONTAB+3	; PUSHJ RSP,@CBLOCK	: Block # in SCR1, buffer addr in SCR2;
+		;			: SCR1 = 0 if read, else nonzero
 CRESUM=CONTAB+4	; PUSHJ RSP,@CRESUM	: DDT's proceed
 MEMTOP=CONTAB+5
 VEC=CONTAB+10
