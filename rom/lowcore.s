@@ -15,22 +15,22 @@ UXBUF=10061	; Written: Send
 ; start fills it from ICONS with the ROM's fixed entries, REMIT, RKEY
 ; and RKEYQ at 110-114, never their routines' private labels, so an OS
 ; restores the ROM console by storing those addresses back. Any routine
-; installed here keeps the ROM entry rule: arguments and result in SCR1
-; and SCR2 (R0 and R1) as listed, those two clobbered and nothing else,
-; entered by PUSHJ RSP through the entry, left by POPJ RSP. The ROM's
+; installed here keeps the ROM entry rule: arguments and result in R0
+; and R1 as listed, those two clobbered and nothing else,
+; entered by PUSHJ R6 through the entry, left by POPJ R6. The ROM's
 ; UART itself, independent of this table, is REMIT at 110.
 CONTAB=20000
-CKEY=CONTAB+0	; PUSHJ RSP,@CKEY	: Character in SCR1
-CKEYQ=CONTAB+1	; PUSHJ RSP,@CKEYQ	: SCR1 = -1 if a character waits, else 0
-CEMIT=CONTAB+2	; PUSHJ RSP,@CEMIT	: Character from SCR1
-CBLOCK=CONTAB+3	; PUSHJ RSP,@CBLOCK	: Block # in SCR1, buffer addr in SCR2;
-		;			: SCR1 = 0 if read, else nonzero
-CRESUM=CONTAB+4	; PUSHJ RSP,@CRESUM	: DDT's proceed
+CKEY=CONTAB+0	; PUSHJ R6,@CKEY	: Character in R0
+CKEYQ=CONTAB+1	; PUSHJ R6,@CKEYQ	: R0 = -1 if a character waits, else 0
+CEMIT=CONTAB+2	; PUSHJ R6,@CEMIT	: Character from R0
+CBLOCK=CONTAB+3	; PUSHJ R6,@CBLOCK	: Block # in R0, buffer addr in R1;
+		;			: R0 = 0 if read, else nonzero
+CRESUM=CONTAB+4	; PUSHJ R6,@CRESUM	: DDT's proceed
 MEMTOP=CONTAB+5
 DDTRAM=CONTAB+6
 VEC=CONTAB+10
 DDTSAV=CONTAB+25
-	
+
 	.ORG 40
 	JUMPA @VEC+0
 	JUMPA @VEC+1
@@ -192,7 +192,7 @@ CUPAK3:	PUSHJ RSP,CUPAK
 CUPAK:	MOVE CLTR,CWORD
 	LSH CLTR,#-14
 	ADD CLTR,#40
-	LSH CWORD,#6	
+	LSH CWORD,#6
 	STB CLTR,(CADDR)+
 	POPJ RSP
 
