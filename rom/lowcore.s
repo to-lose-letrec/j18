@@ -27,7 +27,9 @@ CBLOCK=CONTAB+3	; PUSHJ RSP,@CBLOCK	: Block # in SCR1, buffer addr in SCR2;
 		;			: SCR1 = 0 if read, else nonzero
 CRESUM=CONTAB+4	; PUSHJ RSP,@CRESUM	: DDT's proceed
 MEMTOP=CONTAB+5
+DDTRAM=CONTAB+6
 VEC=CONTAB+10
+DDTSAV=CONTAB+25
 	
 	.ORG 40
 	JUMPA @VEC+0
@@ -67,7 +69,7 @@ RKEYQ:	JUMPA URXQ
 
 ; Interrupt slots go through here until a driver, DDT,
 ; or an operating system says otherwise.
-IVECS:	XTRAP	; 40: A DDT breakpoint
+IVECS:	DDTENT	; 40: A DDT breakpoint
 	DISMIS	; 42: Levels, dismissed until something claims them
 	DISMIS	; 44
 	DISMIS	; 46
@@ -83,7 +85,6 @@ IVECS:	XTRAP	; 40: A DDT breakpoint
 IVECE:
 
 DISMIS:	RTI	; No one has claimed this level: back to the interrupted code
-XTRAP:	HALT 40
 XILLEG:	HALT 60
 XPRIV:	HALT 62
 XBND:	HALT 64

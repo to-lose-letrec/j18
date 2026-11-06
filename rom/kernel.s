@@ -14,12 +14,15 @@ IP=R4	; The instruction pointer
 DSP=R5	; Data stack pointer
 RSP=R6	; Return stack pointer
 
+; The interrupt stack depth, not uniquely for Forth
+ISTKL=100
+
 ; Forth's stack depths
 DSTKL=100
 RSTKL=100
 
-; The interrupt stack depth, not uniquely for Forth
-ISTKL=100
+; DDTRAM's area
+DDTRL=200
 
 LINK=0
 .DEFINE HEADER  NAME,FLAGS=0
@@ -80,11 +83,10 @@ ICONS:	RKEY
 	RKEYQ
 	REMIT
 	UBLOCK
-	URESUM
+	RESTOR
 ICONE:
 
 UBLOCK:	HALT 3	; No disk setup yet
-URESUM:	HALT 4	; No DDT yet, either
 
 ; Why MOVEA, then MOVE #: both load an address, not what's stored
 ; there (plain MOVE would load the word). MOVEA stores a distance
@@ -113,11 +115,14 @@ COLD:	MOVEA SCR1,ICONS	; The console table
 	MOVE SCR1,DSP
 	SUB SCR1,#DSTKL
 	SUB SCR1,#RSTKL
+	SUB SCR1,#DDTRL
 	CAILU SCR1,#377777
 	 MOVE SCR1,#377777    	; Cap at the byte address ceiling if it's greater
-	MOVEM SCR1,LIMIT	; LIMIT := S0 - DSTKL - RSTKL
+	MOVEM SCR1,LIMIT	; LIMIT := S0 - DSTKL - RSTKL - DDTRL
 	MOVEM DSP,[PI+2]	; ISPLIM, where the margin ends
 	MOVEA RSP,-DSTKL(DSP)	; Return stack starts below the data stack
+	MOVEA SCR1,-[RSTKL+DDTRL](RSP)
+	MOVEM SCR1,DDTRAM	; DDT's RAM area begins below all stacks
 	SPL 0
 	JUMPA QUIT
 	
@@ -173,7 +178,10 @@ DODOES:	PUSH RSP,IP
 
 
 	CODE |DDT|,XDDT
-DDT:	NEXT
+DDT:	PUSH DSP,TOS
+	TRAP 40
+	POP DSP,TOS
+	NEXT
 
 	CODE |DUMP|,XDUMP
 DUMP:	JUMPLE TOS,DMPOUT
@@ -1139,4 +1147,6 @@ CONST |FALSE|,XFALSE
 
 LASTH=LINK
 
-ROMEND:	; And so ends the ROM image
+ROMEND:	; And so ends the Forth part of the ROM image
+
+.INCLUDE "ddt.s"
