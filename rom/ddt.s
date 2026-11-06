@@ -2,14 +2,16 @@
 
 DSTK=50		; DDT's stack depth, also where vars begin
 ARGF=DSTK	; Flag: Whether an argument was supplied
-SYMF=ARGF+1	; Input is a non-digit: Process as symbol
+BDNUMF=ARGF+1	; Flag: Whether a digit is outside radix
+SYMF=BDNUMF+1	; Flag: Token began with a letter
 DCNT=SYMF+1	; Characters in token - counts past six
 DNUM=DCNT+1	; Number accumulator, freezes after six
 DSYM1=DNUM+1	; Label buffer, first three SIXBIT characters
 DSYM2=DSYM1+1	; Label buffer, second three SIXBIT characters
 
-P=R6		; Stack pointer, a little ITS homage
 RBP=R5		; RAM Base Pointer
+P=R6		; Stack pointer, a little ITS homage
+
 
 DDTENT:	PUSH ISP,{R0..R6}
 	MOVE R0,@#[PI+1]
@@ -21,9 +23,14 @@ DDTENT:	PUSH ISP,{R0..R6}
 	PUSHJ P,DDTCRL
 WARM:	MOVE R0,#"*"
 	PUSHJ P,DDTEMT
+	PUSHJ P,DDTRST
 GETKEY:	PUSHJ P,DDTKEY
 	CAIN R0,#33
 	 JRST ALTMOD
+	CAIL R0,#60
+	 CAILE R0,#71
+	  SKIPA R0
+	JRST DIGIT
 	JRST GETKEY
 
 ORIG=R2
@@ -41,13 +48,40 @@ ALTMOD:	MOVE R0,#"$"
 	PUSHJ P,DDTEMT
 	JRST RESTOR
 
+DIGIT:	AOS DCNT(RBP)
+	MOVE R1,DCNT(RBP)
+	CAILE R1,#6
+	 JRST DOVER
+DPRCS:	MOVE R2,R0
+	SUB R2,#60
+	CAILE R2,#7
+	 JRST DBDFLG
+	MOVE R3,DNUM(RBP)
+	LSH R3,#3
+	ADD R3,R2
+	MOVEM R3,DNUM(RBP)
+	JRST DOVER
+DBDFLG:	SETOM BDNUMF(RBP)
+DOVER:	PUSHJ P,DDTEMT
+	JRST GETKEY
+DGTERR:	MOVE R0,#" "
+	PUSHJ P,DDTEMT
+	MOVE R0,#"N"
+	PUSHJ P,DDTEMT
+	MOVE R0,#"U"
+	PUSHJ P,DDTEMT
+	MOVE R0,#"M"
+	PUSHJ P,DDTEMT
+	JRST WUTNE
+
 WUT:	MOVE R0,ORIG
 	PUSHJ P,DDTEMT
-	MOVE R0,#" "
+WUTNE:	MOVE R0,#" "
 	PUSHJ P,DDTEMT
 	MOVE R0,#"?"
 	PUSHJ P,DDTEMT
 	PUSHJ P,DDTCRL
+	PUSHJ P,DDTRST
 	JRST GETKEY
 
 RESTOR:	MOVE R0,#DDTSAV
@@ -56,6 +90,15 @@ RESTOR:	MOVE R0,#DDTSAV
 	ADD R2,#10
 	BLT R0,(R2)
 	POP ISP,{R0..R6,ST,PC}
+
+DDTRST:	SETZM ARGF(RBP)
+	SETZM SYMF(RBP)
+	SETZM BDNUMF(RBP)
+	SETZM DCNT(RBP)
+	SETZM DNUM(RBP)
+	SETZM DSYM1(RBP)
+	SETZM DSYM2(RBP)
+	POPJ P
 
 DDTCRL:	MOVE R0,#15
 	PUSHJ P,DDTEMT
