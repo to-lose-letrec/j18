@@ -9,6 +9,7 @@ DNUM=DCNT+1	; Number accumulator, freezes after six
 DSYM1=DNUM+1	; Label buffer, first three SIXBIT characters
 DSYM2=DSYM1+1	; Label buffer, second three SIXBIT characters
 LSTADD=DSYM2+1	; Last address opened
+LSTVAL=LSTADD+1	; Last value printed
 
 RBP=R5		; RAM Base Pointer
 P=R6		; Stack pointer, a little ITS homage
@@ -59,9 +60,14 @@ SLASH:	PUSHJ P,DDTEMT
 	 JRST LENERR
 
 	PUSHJ P,DDTTAB
+	SKIPN ARGF(RBP)
+	 JRST NASLSH		; "No arg" slash, loads LSTVAL
 	MOVE R0,DNUM(RBP)
+	SKIPA R0
+NASLSH:	MOVE R0,LSTVAL(RBP)
 	MOVEM R0,LSTADD(RBP)
 	MOVE R0,(R0)
+	MOVEM R0,LSTVAL(RBP)
 	PUSHJ P,DDTPT6
 	PUSHJ P,DDTTAB
 
