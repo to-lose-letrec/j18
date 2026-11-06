@@ -8,6 +8,7 @@ DCNT=SYMF+1	; Characters in token - counts past six
 DNUM=DCNT+1	; Number accumulator, freezes after six
 DSYM1=DNUM+1	; Label buffer, first three SIXBIT characters
 DSYM2=DSYM1+1	; Label buffer, second three SIXBIT characters
+LSTADD=DSYM2+1	; Last address opened
 
 RBP=R5		; RAM Base Pointer
 P=R6		; Stack pointer, a little ITS homage
@@ -27,6 +28,8 @@ WARM:	MOVE R0,#"*"
 GETKEY:	PUSHJ P,DDTKEY
 	CAIN R0,#33
 	 JRST ALTMOD
+	CAIN R0,#"/"
+	 JRST SLASH
 	CAIL R0,#60
 	 CAILE R0,#71
 	  SKIPA R0
@@ -48,6 +51,23 @@ ALTMOD:	MOVE R0,#"$"
 	PUSHJ P,DDTEMT
 	JRST RESTOR
 
+SLASH:	PUSHJ P,DDTEMT
+	SKIPGE BDNUMF(RBP)
+	 JRST DGTERR
+	MOVE R2,DCNT(RBP)
+	CAILE R2,#6
+	 JRST LENERR
+
+	PUSHJ P,DDTTAB
+	MOVE R0,DNUM(RBP)
+	MOVEM R0,LSTADD(RBP)
+	MOVE R0,(R0)
+	PUSHJ P,DDTPT6
+	PUSHJ P,DDTTAB
+
+	PUSHJ P,DDTRST
+	JRST GETKEY
+
 DIGIT:	AOS DCNT(RBP)
 	MOVE R1,DCNT(RBP)
 	CAILE R1,#6
@@ -60,17 +80,21 @@ DPRCS:	MOVE R2,R0
 	LSH R3,#3
 	ADD R3,R2
 	MOVEM R3,DNUM(RBP)
+	SETOM ARGF(RBP)	; Set because this *could* be a numeric argument
 	JRST DOVER
 DBDFLG:	SETOM BDNUMF(RBP)
 DOVER:	PUSHJ P,DDTEMT
 	JRST GETKEY
+
 DGTERR:	MOVE R0,#" "
 	PUSHJ P,DDTEMT
 	MOVE R0,#"N"
 	PUSHJ P,DDTEMT
-	MOVE R0,#"U"
+	JRST WUTNE
+
+LENERR:	MOVE R0,#" "
 	PUSHJ P,DDTEMT
-	MOVE R0,#"M"
+	MOVE R0,#"L"
 	PUSHJ P,DDTEMT
 	JRST WUTNE
 
@@ -91,6 +115,24 @@ RESTOR:	MOVE R0,#DDTSAV
 	BLT R0,(R2)
 	POP ISP,{R0..R6,ST,PC}
 
+; This should look familiar! Since DDT needs to be copied whole later,
+; we cannot presuppose access to code in the ROM. Consequently, this
+; is very, very close to OCTEMT.
+DDTPT6:	MOVE R2,R0
+	PUSHJ P,DDTOCT
+	PUSHJ P,DDTOCT
+	PUSHJ P,DDTOCT
+	PUSHJ P,DDTOCT
+	PUSHJ P,DDTOCT
+	PUSHJ P,DDTOCT
+	POPJ P
+
+DDTOCT:	ROT R2,#3
+	MOVE R0,R2
+	AND R0,#7
+	ADD R0,#"0"
+	JRST DDTEMT
+
 DDTRST:	SETZM ARGF(RBP)
 	SETZM SYMF(RBP)
 	SETZM BDNUMF(RBP)
@@ -99,6 +141,9 @@ DDTRST:	SETZM ARGF(RBP)
 	SETZM DSYM1(RBP)
 	SETZM DSYM2(RBP)
 	POPJ P
+
+DDTTAB:	MOVE R0,#11
+	JRST DDTEMT
 
 DDTCRL:	MOVE R0,#15
 	PUSHJ P,DDTEMT
