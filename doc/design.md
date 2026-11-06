@@ -388,6 +388,47 @@ Memory-mapped, PDP-11 style, with the PDP-10's four-verb discipline kept as a co
 | 10000–17777 | I/O page: 256 blocks of 16 words |
 | 20000 up | kernel RAM, then user memory, stacks growing down from 777777 |
 
+**The whole map, word by word.** Drawn 2026-11-05 for a full machine. Lines marked *planned* are designed but not yet built; the block buffer moves the kernel's variables and the dictionary up by 4000 when it arrives, from 20154 and 20165 today.
+
+```
+ROM, 0-7777, 4K words
+  000000  JUMPA COLD
+  000040  interrupt and trap slots, JUMPA @VEC+n     40-71
+  000100  jump table: PK6WRD UP6WRD OCTEMT SIXEMT    100-114
+          REMIT RKEY RKEYQ
+  000116  IVECS, ICONS, COLD, the Forth              to 3534 today
+          room for the Forth to grow                 to 4377
+  004400  DDT                              planned   4400-7777
+
+I/O page, 10000-17777, 256 blocks of 16 words
+  010040  UART receiver, block 2
+  010060  UART transmitter, block 3
+  010100  disk controller, block 4         planned
+  017740  PI, block 254
+  017760  APR, block 255
+
+Scratch page, 20000-20077
+  020000  CONTAB: CKEY CKEYQ CEMIT CBLOCK CRESUM     +0 to +4
+  020005  MEMTOP                                     +5
+  020006  DDTRAM                           planned   +6
+  020010  VEC, one word per slot                     +10 to +24
+  020025  DDTSAV: R0-R6, PC, ST            planned   +25 to +35
+
+Kernel RAM, from 20100
+  020100  TIB, 80 characters                         20100-20147
+  020150  WBUF                                       20150-20153
+  020154  RBLK, the block buffer           planned   20154-24153
+  024154  RAMVARS, the kernel's variables            24154-24164
+  024165  RAM dictionary, growing up to LIMIT
+          (LIMIT is capped at 377777; above it, free)
+
+Top of memory, for MEMTOP = 777777
+  777277  DDT's RAM, at DDTRAM             planned   777277-777476
+  777477  return stack, down from RSP = 777577       777477-777576
+  777577  data stack, down from DSP = 777677         777577-777676
+  777677  interrupt stack, down from ISP = 777777    to ISPLIM = 777677
+```
+
 The ROM is 4K words because the firmware is a machine Forth and a small DDT, not an ANS system; if it ever needs 8K, the page moves to 20000 and nothing else changes.
 
 **Blocks and the CSR.** Each device owns a 16-word block. Word 0 is its control and status register: READY at bit 17, so `SKIPL csr` is the poll; ERROR at bit 16; interrupt enable at bit 6; the device's interrupt level in bits 0–2, which is how a device is assigned a level. Word 1 is the data word. Words 2–17 are the device's own: DMA address and count for the disk and display, registers for CF, and so on. A data word is non-destructive to read; a device that consumes on read puts the take on a separate word or on an acknowledge bit, so a DDT examine never eats a character. The processor devices are the top two blocks of the page: APR holds LBASE, LLIM, HBASE, HLIM, the fault address and kind, and MEMTOP, the last physical address, read-only in word 6; PI holds the pending and enabled level masks in its CSR ISP in its data word and ISPLIM, the interrupt stack limit, in word 2. Neither block is ever mapped into a user segment.
