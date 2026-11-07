@@ -230,6 +230,56 @@ STR:    .ASCIZ  \"Hello, world!\\n\"
   (is (equal (words-of ".NAME \"0BRANCH\"") (words-of ".NAME \"0BRANC\""))
       ".NAME keeps the first six characters, as a Forth header matches on them"))
 
+(defun symtab-of (source)
+  "SOURCE assembled: its words as a list, and a function from a symbol's
+name to its value."
+  (let ((assembly (assemble-string source)))
+    (is (null (assembly-errors assembly)) "~{~A~^; ~}" (assembly-error-strings assembly))
+    (values (coerce (assembly-words assembly) 'list)
+            (lambda (name) (sym-value (lookup (assembly-symbols assembly) name))))))
+
+(test symtab-lays-labels-by-value-then-equates-by-name
+  "Three words an entry: the name in two SIXBIT words, then the value.
+Labels first, by value, so typeout finds the nearest below an address;
+the equates after HK, by name, the predefined APR and PI among them."
+  (multiple-value-bind (words value)
+      (symtab-of (format nil "A:      .WORD 1~%B=5~%C:      .WORD 2~%T:      .SYMTAB HK,E~%"))
+    ;; Labels A C T HK E, equates APR B PI: eight entries from 2.
+    (is (= (+ 2 (* 3 8)) (length words)))
+    (is (= (+ 2 (* 3 5)) (funcall value "HK")))
+    (is (= (+ 2 (* 3 8)) (funcall value "E")))
+    (is (equal '(#o410000 0 0) (subseq words 2 5)))                ; A, at 0
+    (is (equal '(#o430000 0 1) (subseq words 5 8)))                ; C, at 1
+    (is (equal '(#o640000 0 2) (subseq words 8 11)))               ; T, at 2
+    (let ((hk (funcall value "HK")))
+      (is (equal '(#o416062 0 #o17760) (subseq words hk (+ hk 3))))        ; APR
+      (is (equal '(#o420000 0 5) (subseq words (+ hk 3) (+ hk 6))))        ; B
+      (is (equal '(#o605100 0 #o17740) (subseq words (+ hk 6) (+ hk 9))))))) ; PI
+
+(test symtab-leaves-out-aliases-and-privates-and-waits-for-equates
+  "A register alias is not a symbol and a macro's $ label is private to
+its expansion, so neither has an entry; an equate set from a later one
+is counted in pass one and holds its final value."
+  (multiple-value-bind (words value)
+      (symtab-of (format nil "X=R3~%.DEFINE D~%L$:     .WORD L$~%.TERMIN~%        D~%F=G+1~%G=4~%        .SYMTAB HK,E~%"))
+    ;; One word from D, then labels HK E and equates APR F G PI.
+    (is (= (+ 1 (* 3 6)) (length words)))
+    (is (= (+ 1 (* 3 2)) (funcall value "HK")))
+    (is (equal '(#o460000 0 5) (subseq words (+ (funcall value "HK") 3) (+ (funcall value "HK") 6))))))
+
+(test symtab-keeps-six-characters-and-names-collisions
+  (multiple-value-bind (words)
+      (symtab-of (format nil "LONGNAME: .WORD 0~%.SYMTAB HK,E~%"))
+    (is (equal '(#o545756 #o475641 0) (subseq words 1 4))))
+  (is (search "LONGNAME1 and LONGNAME2 are both LONGNA"
+              (first (words-of (format nil "LONGNAME1: .WORD 0~%LONGNAME2: .WORD 0~%.SYMTAB HK,E~%"))))))
+
+(test symtab-must-end-the-image
+  (is (search "nothing may follow .SYMTAB" (first (words-of (format nil ".SYMTAB HK,E~%.WORD 1~%")))))
+  (is (search "nothing may follow .SYMTAB" (first (words-of (format nil ".SYMTAB HK,E~%L:~%")))))
+  (is (search "may appear once" (first (words-of (format nil ".SYMTAB A,B~%.SYMTAB C,D~%")))))
+  (is (every #'integerp (words-of (format nil ".SYMTAB HK,E~%Q=3~%")))))
+
 (test string-arguments-pass-whole-and-a-label-names-the-first-word
   (is (equal '(#o110151 0 0 #o050170 #o051000)
              (words-of (format nil ".DEFINE MSG TEXT~%        .ASCIZ TEXT~%.TERMIN~%HELLO:  MSG \"Hi\"~%        .WORD HELLO~%        MSG |(x)|~%")))))

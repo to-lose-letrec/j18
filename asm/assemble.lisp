@@ -16,7 +16,9 @@
   (origin 0) (words #()) (symbols (make-symbol-table)) (statements '()) (errors '()) strict
   (macros (make-hash-table :test 'equal)) (expansions 0)
   (register-aliases (make-hash-table :test 'equal))
-  (entry nil))                  ; from .END; the origin when nil
+  (entry nil)                   ; from .END; the origin when nil
+  symtab                        ; the .SYMTAB statement, if there is one
+  (symtab-entries '()))         ; its entries in order: (name6 . name), labels first
 
 (defun assembly-error-strings (assembly)
   (mapcar #'princ-to-string (assembly-errors assembly)))
@@ -25,7 +27,7 @@
 
 (defstruct stmt
   line file source address (size 0) (words '())
-  kind                          ; :instruction :assign :origin :data :strict :empty
+  kind                          ; :instruction :assign :origin :data :strict :symtab :empty
   data)                         ; kind-specific: see below
 
 (defstruct insn
@@ -273,7 +275,7 @@ nothing the I did not, so CAIE R0, #5 and CAIE R0, 5 are one word."
 ;;; Pseudo-ops.
 
 (defparameter +pseudo-ops+ '(".WORD" ".BYTE" ".BLKW" ".ASCII" ".ASCIZ" ".ASCIC" ".SIXBIT" ".NAME" ".STRICT"
-                             ".DEFINE" ".TERMIN" ".ORG" ".END" ".INCLUDE"))
+                             ".SYMTAB" ".DEFINE" ".TERMIN" ".ORG" ".END" ".INCLUDE"))
 
 (defun parse-expression-list (parser)
   (loop collect (parse-expression parser)
@@ -304,7 +306,14 @@ nothing the I did not, so CAIE R0, #5 and CAIE R0, 5 are one word."
                        ((string= op ".ASCIC") (ceiling (1+ (length text)) 2))
                        ((string= op ".NAME") 2)
                        (t (ceiling (length text) 3))))))
-      ((string= op ".STRICT") (values (list op) 0)))))
+      ((string= op ".STRICT") (values (list op) 0))
+      ;; .SYMTAB HK,END: the two names become labels at the start of the
+      ;; equates and at the end of the table; the size is known only once
+      ;; pass one has seen every symbol, so it starts at 0.
+      ((string= op ".SYMTAB")
+       (let ((half-killed (expect parser :identifier "a name for the equates' start")))
+         (expect parser :comma)
+         (values (list op half-killed (expect parser :identifier "a name for the table's end")) 0))))))
 
 ;;; Pass one: a line to a statement.
 
@@ -363,7 +372,9 @@ consuming the newline."
       ((pseudo-op-p token)
        (consume-token parser)
        (multiple-value-bind (data size) (parse-pseudo-op parser token)
-         (setf (stmt-kind stmt) (if (string= (first data) ".STRICT") :strict :data)
+         (setf (stmt-kind stmt) (cond ((string= (first data) ".STRICT") :strict)
+                                      ((string= (first data) ".SYMTAB") :symtab)
+                                      (t :data))
                (getf (stmt-data stmt) :op) data
                (stmt-size stmt) size)))
       ((or (alias-p token) (mnemonic-p token))
@@ -456,6 +467,7 @@ and .BLKW may use them."
                       (when label
                         (consume-token parser)
                         (when (assembly-strict assembly) (check-strict (token-value label) label))
+                        (check-after-symtab assembly label)
                         (define-symbol (assembly-symbols assembly) (token-value label) address label))
                       (expand-invocation assembly parser)
                       (setf (stmt-kind stmt) :empty spliced t)))
@@ -464,9 +476,11 @@ and .BLKW may use them."
                     (let ((label (getf (stmt-data stmt) :label)))
                       (when label
                         (when (assembly-strict assembly) (check-strict (token-value label) label))
+                        (check-after-symtab assembly label)
                         (define-symbol (assembly-symbols assembly) (token-value label) address label)))
                     (case (stmt-kind stmt)
                       (:strict (setf (assembly-strict assembly) t))
+                      (:symtab (begin-symtab assembly stmt address))
                       (:end (setf (parser-index parser) (length (parser-tokens parser))))   ; the rest is not read
                       (:origin (setf address (evaluate-expression (getf (stmt-data stmt) :expr)
                                                                   (environment assembly address))
@@ -479,6 +493,9 @@ and .BLKW may use them."
                                      (evaluate-expression (second (getf (stmt-data stmt) :op))
                                                           (environment assembly address)))))))))
                (when (eq (stmt-size stmt) :evaluate) (setf (stmt-size stmt) 0))
+               (when (and (plusp (stmt-size stmt)) (assembly-symtab assembly))
+                 (with-line-errors (assembly stmt)
+                   (check-after-symtab assembly nil)))
                (incf address (stmt-size stmt))
                (push stmt statements)
                ;; Resync: skip to the end of the line whatever happened,
@@ -498,6 +515,88 @@ and .BLKW may use them."
                    (evaluate-expression (getf (stmt-data stmt) :expr) (environment assembly address))
                    name :assigned t)))
 
+;;; .SYMTAB: DDT's symbol table, three words an entry, two SIXBIT words
+;;; of the name then the value. Labels come first, sorted by value, so
+;;; typeout can look for the nearest one below an address; equates, the
+;;; symbols set by =, follow from the first name's address, sorted by
+;;; name: DDT reads them on input and never prints them, which is ITS's
+;;; half-killing done by place rather than by a flag. Left out: register
+;;; aliases, which are not symbols, and the private names of macro
+;;; expansions. Sized at the end of pass one, when every symbol exists;
+;;; filled at the end of pass two, when every value is final. It must
+;;; be the last thing in the image, since nothing placed after it could
+;;; know its size.
+
+(defun check-after-symtab (assembly label)
+  "Refuse a word or a label after .SYMTAB; LABEL is the label's token, or
+nil for a statement that places words."
+  (when (assembly-symtab assembly)
+    (signal-semantic-error label "nothing may follow .SYMTAB but assignments: it must end the image")))
+
+(defun begin-symtab (assembly stmt address)
+  (when (assembly-symtab assembly)
+    (signal-semantic-error nil ".SYMTAB may appear once; the first is at line ~D"
+                           (stmt-line (assembly-symtab assembly))))
+  (destructuring-bind (half-killed end) (rest (getf (stmt-data stmt) :op))
+    (dolist (token (list half-killed end))
+      (when (assembly-strict assembly) (check-strict (token-value token) token))
+      (define-symbol (assembly-symbols assembly) (token-value token) address token)))
+  (setf (assembly-symtab assembly) stmt))
+
+(defun symtab-name (name)
+  "NAME as the table holds it: upper case, the first six characters."
+  (subseq (fold name) 0 (min 6 (length name))))
+
+(defun size-symtab (assembly)
+  "Choose and order the table's entries, size the statement, and place
+its two boundary labels. Labels are known now; an equate may still be
+waiting on a forward reference, so equates are found by their = lines."
+  (let* ((stmt (assembly-symtab assembly))
+         (table (assembly-symbols assembly))
+         (start (stmt-address stmt))
+         ;; An equate set from a later symbol has no entry until pass two,
+         ;; so equates are named here and looked up when the table is filled.
+         (equate-names (remove-duplicates
+                        (append (mapcar (lambda (pair) (fold (car pair))) +predefined-symbols+)
+                                (loop for s in (assembly-statements assembly)
+                                      when (eq (stmt-kind s) :assign)
+                                        collect (fold (token-value (getf (stmt-data s) :name)))))
+                        :test #'string= :from-end t))
+         (private (lambda (name) (find #\$ name)))
+         (label-entries (loop for entry being the hash-values of table
+                              when (and (sym-token entry) (not (sym-assigned entry))
+                                        (not (member (fold (sym-name entry)) equate-names :test #'string=))
+                                        (not (funcall private (sym-name entry))))
+                                collect entry))
+         (equate-entries (remove-if private equate-names)))
+    (destructuring-bind (half-killed end) (rest (getf (stmt-data stmt) :op))
+      (setf (sym-value (lookup table (token-value half-killed))) (+ start (* 3 (length label-entries)))
+            (sym-value (lookup table (token-value end))) (+ start (* 3 (+ (length label-entries) (length equate-entries))))))
+    (setf label-entries (sort label-entries (lambda (a b) (or (< (sym-value a) (sym-value b))
+                                                              (and (= (sym-value a) (sym-value b))
+                                                                   (string< (fold (sym-name a)) (fold (sym-name b))))))))
+    (setf equate-entries (sort equate-entries #'string<))
+    (setf (stmt-size stmt) (* 3 (+ (length label-entries) (length equate-entries)))
+          (assembly-symtab-entries assembly)
+          (mapcar (lambda (name) (cons (symtab-name name) name))
+                  (append (mapcar (lambda (entry) (fold (sym-name entry))) label-entries) equate-entries)))
+    ;; Two names that agree in their first six characters cannot both be
+    ;; found by DDT; say which, before the session rather than during it.
+    (let ((seen (make-hash-table :test 'equal)))
+      (loop for (name6 . name) in (assembly-symtab-entries assembly)
+            for other = (gethash name6 seen)
+            do (if other
+                   (with-line-errors (assembly stmt)
+                     (signal-semantic-error nil "~A and ~A are both ~A in DDT's six characters"
+                                            other name name6))
+                   (setf (gethash name6 seen) name))))))
+
+(defun emit-symtab (assembly)
+  (loop for (name6 . name) in (assembly-symtab-entries assembly)
+        for entry = (lookup (assembly-symbols assembly) name)
+        append (append (sixbit-words (format nil "~6A" name6))
+                       (list (word-value (or (and entry (sym-value entry)) 0))))))
+
 (defun pass-two (assembly)
   (dolist (stmt (assembly-statements assembly))
     (with-line-errors (assembly stmt)
@@ -509,6 +608,8 @@ and .BLKW may use them."
                                            (environment assembly (stmt-address stmt))))))
         (:instruction (setf (stmt-words stmt) (emit-instruction assembly stmt)))
         (:data (setf (stmt-words stmt) (emit-data assembly stmt))))))
+  (when (assembly-symtab assembly)
+    (setf (stmt-words (assembly-symtab assembly)) (emit-symtab assembly)))
   (dolist (entry (undefined-symbols (assembly-symbols assembly)))
     (note-error assembly (make-condition 'semantic-error
                                          :line (token-line (sym-first-reference entry))
@@ -699,6 +800,7 @@ stray .ORG would overwrite a slot in silence."
     (when tokens
       (setf tokens (splice-includes assembly tokens lines :file file))
       (setf (assembly-statements assembly) (pass-one assembly tokens lines))
+      (when (assembly-symtab assembly) (size-symtab assembly))
       (pass-two assembly)
       (collect-words assembly))
     (setf (assembly-errors assembly) (nreverse (assembly-errors assembly)))
@@ -720,9 +822,15 @@ the assembly's origin; the loader is told where."
   "Address, words and source for every statement, then the origin and
 entry, enough to load and start the image by hand, then the errors."
   (dolist (stmt (assembly-statements assembly))
-    (if (stmt-words stmt)
-        (format stream "~6,'0O  ~{~6,'0O~^ ~}~32T~A~%" (stmt-address stmt) (stmt-words stmt) (stmt-source stmt))
-        (format stream "~32T~A~%" (stmt-source stmt))))
+    (cond ((and (eq (stmt-kind stmt) :symtab) (stmt-words stmt))     ; one entry a line, named
+           (format stream "~32T~A~%" (stmt-source stmt))
+           (loop for entry in (assembly-symtab-entries assembly)
+                 for address from (stmt-address stmt) by 3
+                 for words on (stmt-words stmt) by #'cdddr
+                 do (format stream "~6,'0O  ~{~6,'0O~^ ~}~32T~A~%" address (subseq words 0 3) (car entry))))
+          ((stmt-words stmt)
+           (format stream "~6,'0O  ~{~6,'0O~^ ~}~32T~A~%" (stmt-address stmt) (stmt-words stmt) (stmt-source stmt)))
+          (t (format stream "~32T~A~%" (stmt-source stmt)))))
   (format stream "~%origin ~6,'0O  entry ~6,'0O  ~D words~%"
           (assembly-origin assembly) (assembly-entry assembly) (length (assembly-words assembly)))
   (dolist (error (assembly-errors assembly))
