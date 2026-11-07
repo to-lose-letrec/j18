@@ -535,8 +535,8 @@ and .BLKW may use them."
       (:imm12
        (if (insn-target insn)
            (let ((displacement (- (evaluate-expression (insn-target insn) env) next)))
-             (unless (<= -4096 displacement 4095)
-               (signal-semantic-error nil "JRST reaches 4096 back and 4095 forward; this is ~D" displacement))
+             (unless (<= -2048 displacement 2047)
+               (signal-semantic-error nil "JRST reaches 2048 back and 2047 forward; this is ~D" displacement))
              (list (logior word (logand displacement #o7777))))
            (let ((n (evaluate-expression (insn-imm insn) env)))
              (unless (<= 0 n #o7777)

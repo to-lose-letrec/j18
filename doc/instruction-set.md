@@ -117,7 +117,7 @@ Settled 2026-10-26. POPJ is listed here beside PUSHJ as its mirror, though it is
 
 **02 TRAP n.** 12-bit form. Pushes ST, then the PC of the next instruction, to ISP; clears U and T; leaves PRI; jumps through slot 40. Legal in both modes: the system call in user mode, the kernel's own entry to DDT in exec mode. The handler reads n from the word at the saved PC minus one. Flags: none.
 
-**03 JRST disp.** 12-bit form, signed: PC ← next + disp, reaching 4096 words back and 4095 forward from the next instruction. Always one word, which the skip-return idiom relies on. The assembler errors out of range rather than widening; JUMPA is the long form. Flags: none.
+**03 JRST disp.** 12-bit form, signed: PC ← next + disp, reaching 2048 words back and 2047 forward from the next instruction. Always one word, which the skip-return idiom relies on. The assembler errors out of range rather than widening; JUMPA is the long form. Flags: none.
 
 **04 JFCL mask, addr.** Operand form, but reg is a flag mask, not a register: bit 0 C, bit 1 V, bit 2 ND, matching ST bits 0–2. The masked flags are cleared, and if any of them was set, PC ← addr. aux is free and reserved. reg 7 is the mask 7, all three flags, the one legal use of reg 7 outside the stack instructions. JFCL 0 clears nothing and never jumps. Flags: clears the masked ones.
 

@@ -167,6 +167,14 @@ STR:    .ASCIZ  \"Hello, world!\\n\"
   (let ((errors (words-of "JRST .+10001")))
     (is (search "JRST reaches" (first errors)))))
 
+(test jrst-reaches-twelve-signed-bits
+  ;; The field is 12 bits, signed, as the emulator decodes it: 2047 words
+  ;; forward and 2048 back from the next word, and no further.
+  (is (equal '(#o033777) (words-of "JRST .+4000")))
+  (is (equal '(#o034000) (words-of "JRST .-3777")))
+  (is (search "JRST reaches" (first (words-of "JRST .+4001"))))
+  (is (search "JRST reaches" (first (words-of "JRST .-4000")))))
+
 (test the-pseudo-ops-lay-out-data
   (is (equal '(1 #o777777 3) (words-of ".WORD 1, -1, 3")))
   (is (equal '(#o001002 #o003000) (words-of ".BYTE 1, 2, 3")))         ; high byte first, odd count padded
