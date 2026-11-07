@@ -127,7 +127,7 @@ COLD:	MOVEA SCR1,ICONS	; The console table
 	JUMPA QUIT
 	
 
-RAMP=20100	; First free word after console table
+RAMP=30100	; First free word after console table
 
 RTIB=RAMP
 RAMP=RAMP+50	; TIB is 80 characters wide

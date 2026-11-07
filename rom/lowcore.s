@@ -19,7 +19,7 @@ UXBUF=10061	; Written: Send
 ; and R1 as listed, those two clobbered and nothing else,
 ; entered by PUSHJ R6 through the entry, left by POPJ R6. The ROM's
 ; UART itself, independent of this table, is REMIT at 110.
-CONTAB=20000
+CONTAB=30000
 CKEY=CONTAB+0	; PUSHJ R6,@CKEY	: Character in R0
 CKEYQ=CONTAB+1	; PUSHJ R6,@CKEYQ	: R0 = -1 if a character waits, else 0
 CEMIT=CONTAB+2	; PUSHJ R6,@CEMIT	: Character from R0

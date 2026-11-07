@@ -1,4 +1,4 @@
-	.ORG 4400
+	.ORG 20000
 
 DSTK=50		; DDT's stack depth, also where vars begin
 ARGF=DSTK	; Flag: Whether an argument was supplied
