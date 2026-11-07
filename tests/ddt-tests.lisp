@@ -1,0 +1,157 @@
+(in-package #:j18/tests)
+
+(def-suite ddt-tests :in all-tests)
+(in-suite ddt-tests)
+
+;;; DDT's instruction tables, rom/ddtops.s, are written from the
+;;; instruction table by isa/ddt-tables.lisp. The first test keeps the
+;;; file current; the second decodes the assembled tables the way DDT is
+;;; to, and must name every instruction as the Lisp does; the third runs
+;;; DDT's own typeout in the emulator against the Lisp disassembler.
+
+(defun ddtops-path () (asdf:system-relative-pathname :j18 "rom/ddtops.s"))
+
+(test ddt-tables-are-current
+  "rom/ddtops.s is what the generator writes now: after a change to
+isa/table.lisp, run bin/j18ops."
+  (is (string= (with-output-to-string (s) (write-ddt-tables s))
+               (uiop:read-file-string (ddtops-path)))))
+
+(defstruct ddt-tables words opdesc opname opnorg opnoim)
+
+(defun assemble-ddt-tables ()
+  (let ((assembly (assemble-file (ddtops-path))))
+    (is (null (assembly-errors assembly)) "~{~A~^; ~}" (assembly-error-strings assembly))
+    (flet ((at (name) (sym-value (lookup (assembly-symbols assembly) name))))
+      (make-ddt-tables :words (coerce (assembly-words assembly) 'vector)
+                       :opdesc (at "OPDESC") :opname (at "OPNAME")
+                       :opnorg (at "OPNORG") :opnoim (at "OPNOIM")))))
+
+(defun table-slot-name (tables slot)
+  "The name in SLOT: two SIXBIT words, printed up to the first space."
+  (let* ((words (ddt-tables-words tables))
+         (at (+ (ddt-tables-opname tables) (* 2 slot)))
+         (codes (loop for word in (list (aref words at) (aref words (1+ at)))
+                      append (list (ldb (byte 6 12) word) (ldb (byte 6 6) word) (ldb (byte 6 0) word)))))
+    (map 'string (lambda (code) (code-char (+ code #o40)))
+         (subseq codes 0 (or (position 0 codes) 6)))))
+
+(defun table-listed-p (tables list opcode aux)
+  "Is opcode*8+aux in the zero-terminated LIST at that label?"
+  (loop with words = (ddt-tables-words tables)
+        for at from list
+        for code = (aref words at)
+        until (zerop code)
+        thereis (= code (+ (* 8 opcode) aux))))
+
+(defun table-mnemonic (tables word)
+  "WORD's mnemonic decoded from the assembled tables alone, as DDT is to
+decode it: each descriptor field an index, the names in slots. Nil for
+what DDT prints as a number."
+  (let* ((opcode (ldb +opcode-field+ word))
+         (desc (aref (ddt-tables-words tables) (+ (ddt-tables-opdesc tables) opcode)))
+         (format (ldb (byte 3 15) desc))
+         (kind (ldb (byte 3 12) desc))
+         (imm-rule (ldb (byte 2 8) desc))
+         (slot (ldb (byte 8 0) desc))
+         (operand-format (= format 0))
+         ;; Only the operand format has aux; elsewhere it is SPL's level or 0.
+         (aux (if (or operand-format (= kind 4)) (ldb +aux-field+ word) 0))
+         (immediate (and operand-format (= 2 (ldb +mode-field+ word)) (= 7 (ldb +idx-field+ word))))
+         (name (lambda (n) (table-slot-name tables n))))
+    (cond ((= kind 7) nil)
+          ((and immediate (or (= imm-rule 0) (table-listed-p tables (ddt-tables-opnoim tables) opcode aux))) nil)
+          (t (let ((spelling
+                     (ecase kind
+                       (0 (let ((n (funcall name (+ slot aux))))
+                            (and (plusp (length n)) (if immediate (concatenate 'string n "I") n))))
+                       ((1 2) (concatenate 'string
+                                           (cond ((not immediate) (funcall name slot))
+                                                 ((= imm-rule 2) (funcall name (1+ slot)))
+                                                 (t (concatenate 'string (funcall name slot) "I")))
+                                           (funcall name aux)               ; OPCOND is slot 0
+                                           (if (= kind 2) "U" "")))
+                       (3 (funcall name (if (zerop aux) slot (1+ slot))))
+                       (4 (funcall name slot))
+                       (5 (and (zerop aux) (if immediate
+                                               (concatenate 'string (funcall name slot) "I")
+                                               (funcall name slot)))))))
+               spelling)))))
+
+(test ddt-tables-name-every-instruction
+  "Decoded from the assembled tables, every opcode, aux and immediate
+form names what word-mnemonic names, opcode 0 aside, which DDT prints
+as a number; and the register is left out exactly where the Lisp
+disassembler leaves it out."
+  (let ((tables (assemble-ddt-tables))
+        (wrong '()))
+    (dotimes (opcode 64)
+      (dotimes (aux 8)
+        (dolist (immediate '(nil t))
+          (let* ((word (logior (ash opcode 12) (if immediate #o270 0) aux))
+                 (expected (and (plusp opcode) (word-mnemonic word)))
+                 (got (table-mnemonic tables word)))
+            (unless (equal expected got)
+              (push (format nil "~6,'0O: ~A, not ~A" word got expected) wrong))))
+        (unless (eq (table-listed-p tables (ddt-tables-opnorg tables) opcode aux)
+                    (and (member (cons opcode aux) +reg-omitted+ :test #'equal) t))
+          (push (format nil "~2,'0O/~O: the register list disagrees" opcode aux) wrong))))
+    (is (null wrong) "~D wrong, first ~{~A~^; ~}" (length wrong) (subseq (reverse wrong) 0 (min 10 (length wrong))))))
+
+;;; DDT's typeout against the Lisp disassembler. The routine is named by
+;;; +ddt-typeout+ and called as DDT calls it: R0 the address of the
+;;; instruction, RBP (R5) DDT's RAM and P (R6) its stack, by PUSHJ P; it
+;;; prints the instruction through CEMIT and returns by POPJ P. Until the
+;;; ROM has it, the test is skipped.
+
+(defparameter +ddt-typeout+ "TYPINS")
+
+(defun ddt-expected (text word)
+  "What DDT is to print where the Lisp disassembler prints TEXT for WORD:
+the same, except that what is not an instruction, opcode 0 included, is
+the word as a bare octal number, as ITS DDT printed it."
+  (if (or (zerop (ldb +opcode-field+ word)) (eql 0 (search ".WORD " text)))
+      (format nil "~O" word)
+      text))
+
+(test ddt-types-out-instructions-as-the-disassembler-does
+  "Every opcode with every aux, mode and index, the register and the
+extension word varied, printed by the ROM's DDT and by isa/disassemble."
+  (let* ((assembly (assemble-file (asdf:system-relative-pathname :j18 "rom/kernel.s")))
+         (table (assembly-symbols assembly))
+         (entry (lookup table +ddt-typeout+)))
+    (is (null (assembly-errors assembly)))
+    (if (null (and entry (sym-value entry)))
+        (skip "~A is not in the ROM yet" +ddt-typeout+)
+        (let* ((output (make-string-output-stream))
+               (cpu (cpu-reset (make-instance 'j18-cpu)))
+               (at #o300000) (back #o300010)
+               (wrong '()) (count 0))
+          (make-uart cpu :output output)
+          (replace (memory cpu) (assembly-words assembly) :start1 (assembly-origin assembly))
+          (run cpu :budget 200000)                    ; COLD: the scratch page and DDTRAM
+          (get-output-stream-string output)
+          (setf (aref (memory cpu) back) #o010000)     ; HALT 0, where the POPJ lands
+          (let ((base (aref (memory cpu) (sym-value (lookup table "DDTRAM")))))
+            (dotimes (opcode 64)
+              (dotimes (low #o1000)
+                (let* ((reg (mod (+ opcode low) 8))
+                       (word (logior (ash opcode 12) (ash reg 9) low))
+                       (extension (if (oddp low) #o777770 #o123)))
+                  (setf (aref (memory cpu) at) word
+                        (aref (memory cpu) (1+ at)) extension
+                        (aref (memory cpu) (+ base #o47)) back
+                        (reg cpu 0) at (reg cpu 5) base (reg cpu 6) (+ base #o47)
+                        (pc cpu) (sym-value entry)
+                        (state cpu) :running)
+                  (run cpu :budget 100000)
+                  (let ((got (get-output-stream-string output))
+                        (expected (ddt-expected (disassemble-word (lambda (a) (aref (memory cpu) a)) at) word)))
+                    (incf count)
+                    (unless (and (eq (state cpu) :halted) (= (pc cpu) (1+ back)) (string= got expected))
+                      (push (format nil "~6,'0O ~6,'0O: ~S, not ~S~:[, and it did not return~;~]"
+                                    word extension got expected (and (eq (state cpu) :halted) (= (pc cpu) (1+ back))))
+                            wrong)))))))
+          (is (= (* 64 #o1000) count))
+          (is (null wrong) "~D of ~D wrong, first ~{~A~^; ~}" (length wrong) count
+              (subseq (reverse wrong) 0 (min 10 (length wrong))))))))

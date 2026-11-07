@@ -12,6 +12,7 @@
            #:compose-mnemonic #:parse-mnemonic #:word-mnemonic #:write-mnemonic-table #:+condition-letters+ #:+rejected-spellings+
            #:opcode-format #:instruction-length #:signed #:condition-holds-p
            #:+reg-omitted+ #:disassemble-word
+           #:write-ddt-tables #:write-ddt-tables-file
            #:& #:ior #:xor #:define-constant
            ;; dense
            #:pack-words #:unpack-octets))

@@ -13,6 +13,7 @@
                (:file "isa/table")
                (:file "isa/format")
                (:file "isa/disassemble")
+               (:file "isa/ddt-tables")
                (:file "isa/dense")))
 
 (asdf:defsystem #:j18/asm
@@ -47,6 +48,11 @@
   :depends-on (#:j18/asm)
   :components ((:file "driver/as")))
 
+(asdf:defsystem #:j18/ops
+  :description "j18ops: DDT's instruction tables, rom/ddtops.s, from the instruction table."
+  :depends-on (#:j18/isa)
+  :components ((:file "driver/ops")))
+
 (asdf:defsystem #:j18/debug
   :description "REPL conveniences over the emulator: boot, proceed, step, breakpoints, peek, dis."
   :depends-on (#:j18/emu)
@@ -64,6 +70,7 @@
                (:file "tests/isa-tests")
                (:file "tests/asm-tests")
                (:file "tests/emu-tests")
+               (:file "tests/ddt-tests")
                (:file "tests/driver-tests"))
   :perform (asdf:test-op (o c)
              (uiop:symbol-call :fiveam :run! (uiop:find-symbol* :all-tests :j18/tests))))

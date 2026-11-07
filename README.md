@@ -18,7 +18,7 @@ is a register machine with PDP blood.
            the length function; everything else loads this
 - `asm/`   the cross-assembler over that table
 - `emu/`   the reference emulator, in Common Lisp
-- `rom/`   the machine Forth and DDT that live in the 4K-word ROM
+- `rom/`   the machine Forth and DDT that live in the 8K-word ROM
 - `driver/` the command-line drivers, one system each, run by `bin/`
 - `tests/` FiveAM suites
 
@@ -34,6 +34,16 @@ splices a file's text in place, as C's `#include` does, with paths
 relative to the including file; an error inside it names that file and
 its own line. Inside a macro body `'` joins the text on either side into
 one name, so `I'CELL` with `CELL` passed as `TOIN` is `ITOIN`.
+
+## DDT's instruction tables
+
+    bin/j18ops [file]
+
+writes `rom/ddtops.s`, or the file named, from `isa/table.lisp`: one
+descriptor word per opcode, the names as SIXBIT slots, and the two
+exception lists DDT's typeout reads. The file is generated, never edited;
+after a change to the instruction table, run it again. The test suite
+fails while the file is stale.
 
 ## Running
 
