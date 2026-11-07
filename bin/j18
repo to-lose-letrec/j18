@@ -5,7 +5,7 @@ if [ -n "$raw" ]; then
     saved=$(stty -g)
     trap 'stty "$saved"' EXIT
     trap 'exit 130' INT TERM
-    stty -icanon -echo
+    stty -icanon -echo -icrnl
 fi
 sbcl --noinform --no-sysinit --no-userinit --disable-debugger \
      --load "$(dirname "$0")/../driver/run.lisp" --end-toplevel-options j18 "$@"
