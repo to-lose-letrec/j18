@@ -126,6 +126,14 @@ lists, as assembler source for DDT to include."
 ; the operand format has an aux field: in the others the low bits are a
 ; mask or a number, so aux counts as 0 there, except as SPL's level, and
 ; nothing outside the operand format is an immediate.
+; Each OPDESC word is a recipe for spelling its opcode's instructions,
+; not an instruction: the instruction word supplies aux, mode, index and
+; register, and the descriptor says how to spell them. ADD's, 010472,
+; splits as format 0 (operand), aux kind 1 (condition), reg rule 0
+; (print), imm rule 1 (name then I) and slot 072 (ADD). So the words
+; 201270 000005, ADD with aux 0 and the immediate specifier, spell ADD,
+; then I, then the letters in condition slot 0 (none), the register,
+; and the immediate bare, since the name carries its I: ADDI R1, 5.
 ; OPNORG lists opcode*8+aux where the register is not written (JUMPA,
 ; SETZM, SETOM); OPNOIM where the immediate form is refused (EXCHI,
 ; MOVEAI). Each ends in a zero word.
