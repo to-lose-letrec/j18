@@ -3,13 +3,15 @@
 DSTK=50		; DDT's stack depth, also where vars begin
 ARGF=DSTK	; Flag: Whether an argument was supplied
 BDNUMF=ARGF+1	; Flag: Whether a digit is outside radix
-SYMF=BDNUMF+1	; Flag: Token began with a letter
+SYMF=BDNUMF+1	; Flag: Whether token began with a letter
 DCNT=SYMF+1	; Characters in token - counts past six
 DNUM=DCNT+1	; Number accumulator, freezes after six
 DSYM1=DNUM+1	; Label buffer, first three SIXBIT characters
 DSYM2=DSYM1+1	; Label buffer, second three SIXBIT characters
+
 LSTADD=DSYM2+1	; Last address opened
 LSTVAL=LSTADD+1	; Last value printed
+OPENF=LSTVAL+1	; Flag: Whether address is "open" for deposit
 
 RBP=R5		; RAM Base Pointer
 P=R6		; Stack pointer, a little ITS homage
@@ -36,6 +38,9 @@ GETKEY:	PUSHJ P,DDTKEY
 	 JRST ALTMOD
 	CAIN R0,#"/"
 	 JRST SLASH
+	CAIE R0,#12
+	 CAIN R0,#15
+	  JRST DCRLF
 	CAIL R0,#60
 	 CAILE R0,#71
 	  SKIPA R0
@@ -79,8 +84,9 @@ SLASH:	PUSHJ P,DDTEMT
 	MOVE R0,DNUM(RBP)
 	SKIPA R0
 NASLSH:	MOVE R0,LSTVAL(RBP)
-	CAMLEU R0,@#MEMTOP
+SOUT:	CAMLEU R0,@#MEMTOP
 	 JRST MTPERR
+	SETOM OPENF(RBP)
 	MOVEM R0,LSTADD(RBP)
 	MOVE R0,(R0)
 	MOVEM R0,LSTVAL(RBP)
@@ -108,6 +114,25 @@ DBDFLG:	SETOM BDNUMF(RBP)
 DOVER:	PUSHJ P,DDTEMT
 	JRST GETKEY
 
+DCRLF:	SKIPGE BDNUMF(RBP)
+	 JRST DGTERR
+	MOVE R1,DCNT(RBP)
+	CAILE R1,#6
+	 JRST LENERR
+
+	PUSHJ P,DDTCRL
+
+	SKIPN OPENF(RBP)
+	 JRST DPOUT
+	SKIPN ARGF(RBP)
+	 JRST DPOUT
+
+DPOSIT:	MOVE R2,DNUM(RBP)
+	MOVE R3,LSTADD(RBP)
+	MOVEM R2,(R3)
+DPOUT:	SETZM OPENF(RBP)
+	PUSHJ P,DDTRST
+	JRST GETKEY
 
 RESTOR:	MOVE R0,#DDTSAV
 	MOVE R1,@#[PI+1]
@@ -177,4 +202,5 @@ WUTNE:	MOVE R0,#" "
 	PUSHJ P,DDTEMT
 	PUSHJ P,DDTCRL
 	PUSHJ P,DDTRST
+	SETZM OPENF(RBP)
 	JRST GETKEY
