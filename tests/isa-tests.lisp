@@ -131,7 +131,7 @@ spacing aside, and the lengths walk the words exactly."
         (multiple-value-bind (text length)
             (disassemble-word (lambda (a) (aref words a)) address symbolizer)
           (is (string= (uiop:frob-substrings (format nil "~{~A~^ ~}" (remove "" (uiop:split-string expected :separator '(#\Space #\Tab)) :test #'string=))
-                                             '(" ,") ",")
+                                             '(" ," ", ") ",")
                        text)
               "at ~O: ~S disassembled as ~S" address expected text)
           (incf address length))))

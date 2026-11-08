@@ -94,4 +94,4 @@ instruction is .WORD and one long."
       (:none
        (when (eq (instruction-aux entry) :level)
          (push (format nil "~O" aux) parts))))
-    (values (format nil "~A~@[ ~{~A~^, ~}~]" mnemonic (reverse parts)) length)))
+    (values (format nil "~A~@[ ~{~A~^,~}~]" mnemonic (reverse parts)) length)))
