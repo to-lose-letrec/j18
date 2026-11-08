@@ -40,8 +40,8 @@ one name, so `I'CELL` with `CELL` passed as `TOIN` is `ITOIN`.
     bin/j18ops [file]
 
 writes `rom/ddtops.s`, or the file named, from `isa/table.lisp`: one
-descriptor word per opcode, the names as SIXBIT slots, and the two
-exception lists DDT's typeout reads. The file is generated, never edited;
+descriptor word per opcode, the names as SIXBIT slots, and the list of
+unwritten registers DDT's typeout reads. The file is generated, never edited;
 after a change to the instruction table, run it again. The test suite
 fails while the file is stale.
 

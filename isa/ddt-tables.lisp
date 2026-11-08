@@ -14,16 +14,18 @@
 ;;;                    3 context (XCT/PXCT), 4 level (SPL), 5 plain,
 ;;;                    7 not an instruction
 ;;;   11-10  reg rule  0 print it, 1 omit it when 7, 2 never, 3 as a number
-;;;    9-8   imm rule  0 no I form, 1 name then I, 2 the stem in the next slot
+;;;    9-8   imm rule  0 accepted, 1 refused (a target or a pair)
 ;;;    7-0   slot      the first name, at OPNAME + 2*slot
 ;;;
 ;;; Each field is an index, so DDT dispatches on it through a small table
 ;;; rather than comparing. A name slot is two SIXBIT words, space-padded;
 ;;; a reserved variant is a slot of zeros. Slots 0-7 are the condition
-;;; letters, indexed by aux. Opcode 0 is not an instruction here: a word
-;;; below 10000 is far likelier data than ILLEGAL, and prints as a number.
-;;; Only the operand format has an aux field; elsewhere the low bits are a
-;;; mask or a number, so aux counts as 0 except as SPL's level.
+;;; letters, indexed by aux. An immediate is typed out as #, never as an
+;;; I-form, so the names are only the plain ones. Opcode 0 is not an
+;;; instruction here: a word below 10000 is far likelier data than
+;;; ILLEGAL, and prints as a number. Only the operand format has an aux
+;;; field; elsewhere the low bits are a mask or a number, so aux counts as
+;;; 0 except as SPL's level.
 
 (defparameter +ddt-formats+ '(:operand 0 :mask 1 :number 2 :target 3 :none 4))
 (defparameter +ddt-aux-kinds+ '(:variant 0 :condition 1 :condition-u 2 :context 3 :level 4 :plain 5 :none 7))
@@ -44,20 +46,16 @@
     (t :plain)))
 
 (defun ddt-imm-rule (entry)
-  (let ((rule (instruction-immediate entry)))
-    (cond ((null rule) 0) ((stringp rule) 2) (t 1))))
+  "1 where the assembler refuses an immediate: a target or a pair."
+  (if (or (instruction-target entry) (eq (instruction-width entry) :pair)) 1 0))
 
 (defun ddt-names (entry)
-  "The run of names ENTRY's slot begins: eight for a variant group, the
-name and its stem for a stemmed condition, XCT then PXCT, else the name."
+  "The run of names ENTRY's slot begins: eight for a variant group, XCT
+then PXCT, else the name."
   (ecase (ddt-aux-kind entry)
     (:variant (coerce (instruction-names entry) 'list))
-    ((:condition :condition-u)
-     (if (stringp (instruction-immediate entry))
-         (list (instruction-name entry) (instruction-immediate entry))
-         (list (instruction-name entry))))
     (:context (list (instruction-name entry) "PXCT"))
-    ((:level :plain) (list (instruction-name entry)))))
+    ((:condition :condition-u :level :plain) (list (instruction-name entry)))))
 
 (defun ddt-opcode-entry (opcode)
   "OPCODE's entry as DDT sees it: nil for opcode 0 and the unassigned."
@@ -93,17 +91,9 @@ A run already in the pool is shared, as CAM's and CAMU's are."
                 (ash (ddt-imm-rule entry) 8)
                 slot))))
 
-(defun ddt-rejected-immediates ()
-  "Opcode*8+aux of each I-form the naming rule spells but the ISA refuses."
-  (loop for entry across *instructions*
-        when entry
-          append (loop for aux below 8
-                       when (member (spell-mnemonic entry aux t) +rejected-spellings+ :test #'equal)
-                         collect (+ (* 8 (instruction-opcode entry)) aux))))
-
 (defun write-ddt-tables (&optional (stream *standard-output*))
-  "rom/ddtops.s: the descriptors, the name slots and the two exception
-lists, as assembler source for DDT to include."
+  "rom/ddtops.s: the descriptors, the name slots and the list of
+unwritten registers, as assembler source for DDT to include."
   (multiple-value-bind (pool slots) (ddt-name-pool)
     (format stream "; rom/ddtops.s -- DDT's instruction tables, generated from isa/table.lisp
 ; by isa/ddt-tables.lisp. Do not edit: change the instruction table and
@@ -117,18 +107,19 @@ lists, as assembler source for DDT to include."
 ;                    3 context (XCT/PXCT), 4 level (SPL), 5 plain,
 ;                    7 not an instruction
 ;   11-10  reg rule  0 print it, 1 omit it when 7, 2 never, 3 as a number
-;    9-8   imm rule  0 no I form, 1 name then I, 2 the stem in the next slot
+;    9-8   imm rule  0 accepted, 1 refused (a target or a pair)
 ;    7-0   slot      the first name, at OPNAME + 2*slot
 ;
 ; A variant's name is slot + aux; a reserved variant is a slot of zeros.
-; Slots 0-7 are the condition letters, by aux, at OPCOND. Opcode 0 is
-; not an instruction here: a word below 10000 prints as a number. Only
-; the operand format has an aux field: in the others the low bits are a
-; mask or a number, so aux counts as 0 there, except as SPL's level, and
-; nothing outside the operand format is an immediate.
+; Slots 0-7 are the condition letters, by aux, at OPCOND. An immediate
+; types out as #, never as an I-form, so only plain names are here; a
+; refused immediate prints as a number. Opcode 0 is not an instruction
+; here: a word below 10000 prints as a number. Only the operand format
+; has an aux field: in the others the low bits are a mask or a number,
+; so aux counts as 0 there, except as SPL's level, and nothing outside
+; the operand format is an immediate.
 ; OPNORG lists opcode*8+aux where the register is not written (JUMPA,
-; SETZM, SETOM); OPNOIM where the immediate form is refused (EXCHI,
-; MOVEAI). Each ends in a zero word.
+; SETZM, SETOM), and ends in a zero word.
 
 OPDESC:~%")
     (dotimes (opcode 64)
@@ -143,9 +134,6 @@ OPDESC:~%")
     (format stream "~%OPNORG:~%")
     (dolist (pair +reg-omitted+)
       (format stream "	~O~%" (+ (* 8 (car pair)) (cdr pair))))
-    (format stream "	0~%~%OPNOIM:~%")
-    (dolist (code (ddt-rejected-immediates))
-      (format stream "	~O~%" code))
     (format stream "	0~%")))
 
 (defun write-ddt-tables-file (path)

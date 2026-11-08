@@ -1,7 +1,9 @@
 ;;;; isa/disassemble.lisp -- one instruction back to its assembler text.
 ;;;; The inverse of asm/assemble.lisp's parse-operand and emit-instruction;
 ;;;; the mnemonic itself comes from the table's word-mnemonic. What is
-;;;; printed re-assembles to the same words, and the test says so.
+;;;; printed re-assembles to the same words, and the test says so. An
+;;;; immediate prints as #, never as an I-form: the I-forms are the hand's
+;;;; abbreviation, and typeout writes what they abbreviate.
 
 (in-package #:j18/isa)
 
@@ -22,15 +24,13 @@
                   (and (logbitp 7 mask) '("PC"))
                   (and (logbitp 8 mask) '("ST")))))
 
-(defun operand-text (mode idx extension next immediate-spelling symbolizer)
+(defun operand-text (mode idx extension next symbolizer)
   "The operand of a mode/idx pair; EXTENSION is the second word or nil,
-NEXT the address after the instruction, for the PC-relative forms.
-IMMEDIATE-SPELLING says the mnemonic already carries the I, so the
-immediate is written bare, as the assembler reads an I-form."
+NEXT the address after the instruction, for the PC-relative forms."
   (flet ((relative () (address-text (word+ next (signed extension)) symbolizer)))
     (if (= idx 7)
         (ecase mode
-          (2 (format nil (if immediate-spelling "~O" "#~O") extension))
+          (2 (format nil "#~O" extension))
           (3 (format nil "@#~A" (address-text extension symbolizer)))
           (6 (relative))
           (7 (format nil "@~A" (relative))))
@@ -72,8 +72,7 @@ instruction is .WORD and one long."
        (let* ((opcode (instruction-opcode entry))
               (mode (ldb +mode-field+ word))
               (idx (ldb +idx-field+ word))
-              (extension (and (= length 2) (funcall read (word+ address 1))))
-              (immediate (and (= mode 2) (= idx 7) (compose-mnemonic entry aux t))))
+              (extension (and (= length 2) (funcall read (word+ address 1)))))
          (when (and (= opcode #o70) (plusp aux))          ; PXCT bits, operand
            (push (format nil "~O" aux) parts))
          (cond ((member (cons opcode aux) +reg-omitted+ :test #'equal))
@@ -82,7 +81,7 @@ instruction is .WORD and one long."
                 (push (format nil "~O" reg) parts))
                ((and (eq (instruction-reg entry) :optional) (= reg 7)))
                (t (push (register-text reg) parts)))
-         (push (operand-text mode idx extension next immediate symbolizer) parts)))
+         (push (operand-text mode idx extension next symbolizer) parts)))
       (:mask
        (push (register-text reg) parts)
        (push (mask-text (ldb +mask-field+ word)) parts))

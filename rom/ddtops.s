@@ -10,79 +10,80 @@
 ;                    3 context (XCT/PXCT), 4 level (SPL), 5 plain,
 ;                    7 not an instruction
 ;   11-10  reg rule  0 print it, 1 omit it when 7, 2 never, 3 as a number
-;    9-8   imm rule  0 no I form, 1 name then I, 2 the stem in the next slot
+;    9-8   imm rule  0 accepted, 1 refused (a target or a pair)
 ;    7-0   slot      the first name, at OPNAME + 2*slot
 ;
 ; A variant's name is slot + aux; a reserved variant is a slot of zeros.
-; Slots 0-7 are the condition letters, by aux, at OPCOND. Opcode 0 is
-; not an instruction here: a word below 10000 prints as a number. Only
-; the operand format has an aux field: in the others the low bits are a
-; mask or a number, so aux counts as 0 there, except as SPL's level, and
-; nothing outside the operand format is an immediate.
+; Slots 0-7 are the condition letters, by aux, at OPCOND. An immediate
+; types out as #, never as an I-form, so only plain names are here; a
+; refused immediate prints as a number. Opcode 0 is not an instruction
+; here: a word below 10000 prints as a number. Only the operand format
+; has an aux field: in the others the low bits are a mask or a number,
+; so aux counts as 0 there, except as SPL's level, and nothing outside
+; the operand format is an immediate.
 ; OPNORG lists opcode*8+aux where the register is not written (JUMPA,
-; SETZM, SETOM); OPNOIM where the immediate form is refused (EXCHI,
-; MOVEAI). Each ends in a zero word.
+; SETZM, SETOM), and ends in a zero word.
 
 OPDESC:
 	070000	; 00 -
 	254010	; 01 HALT
 	254011	; 02 TRAP
 	354012	; 03 JRST
-	056013	; 04 JFCL
-	050014	; 05 JSP
-	050015	; 06 PUSHJ
-	010016	; 07 JUMP
-	000417	; 10 MOVE
+	056413	; 04 JFCL
+	050414	; 05 JSP
+	050415	; 06 PUSHJ
+	010416	; 07 JUMP
+	000017	; 10 MOVE
 	002027	; 11 MOVEM
-	000437	; 12 LDB
+	000037	; 12 LDB
 	000047	; 13 STB
-	000457	; 14 EXT
-	050467	; 15 DEP
+	000057	; 14 EXT
+	050067	; 15 DEP
 	150070	; 16 POP
 	150071	; 17 PUSH
-	010472	; 20 ADD
-	010473	; 21 SUB
-	010474	; 22 ADC
-	010475	; 23 SBC
-	000476	; 24 MUL
-	000506	; 25 DIV
-	000516	; 26 AND
-	000526	; 27 LSH
-	011136	; 30 CAM
-	021136	; 31 CAM
-	012540	; 32 SKIP
-	011141	; 33 TDN
-	012143	; 34 AOS
-	012144	; 35 SOS
-	010145	; 36 AOJ
-	010146	; 37 SOJ
-	000147	; 40 DMOVE
-	050157	; 41 DMOVEM
-	000160	; 42 BLT
-	010170	; 43 DADD
-	010171	; 44 DSUB
-	050172	; 45 DMUL
-	000173	; 46 DDIV
+	010072	; 20 ADD
+	010073	; 21 SUB
+	010074	; 22 ADC
+	010075	; 23 SBC
+	000076	; 24 MUL
+	000106	; 25 DIV
+	000116	; 26 AND
+	000126	; 27 LSH
+	010136	; 30 CAM
+	020136	; 31 CAM
+	012137	; 32 SKIP
+	010140	; 33 TDN
+	012141	; 34 AOS
+	012142	; 35 SOS
+	010543	; 36 AOJ
+	010544	; 37 SOJ
+	000545	; 40 DMOVE
+	050555	; 41 DMOVEM
+	000556	; 42 BLT
+	010566	; 43 DADD
+	010567	; 44 DSUB
+	050570	; 45 DMUL
+	000571	; 46 DDIV
 	070000	; 47 -
-	010203	; 50 ADDM
-	010204	; 51 SUBM
-	000205	; 52 ANDM
+	010201	; 50 ADDM
+	010202	; 51 SUBM
+	000203	; 52 ANDM
 	070000	; 53 -
 	070000	; 54 -
 	070000	; 55 -
 	070000	; 56 -
 	070000	; 57 -
-	011215	; 60 TDZ
-	011217	; 61 TDO
-	011221	; 62 TDC
+	010213	; 60 TDZ
+	010214	; 61 TDO
+	010215	; 62 TDC
 	070000	; 63 -
 	070000	; 64 -
 	070000	; 65 -
 	070000	; 66 -
 	070000	; 67 -
-	034223	; 70 XCT
-	454225	; 71 WAIT
-	444226	; 72 SPL
+	034616	; 70 XCT
+	454220	; 71 WAIT
+	444221	; 72 SPL
 	070000	; 73 -
 	070000	; 74 -
 	070000	; 75 -
@@ -186,70 +187,60 @@ OPNAME:
 	.NAME ""	; 134
 	.NAME ""	; 135
 	.NAME "CAM"	; 136
-	.NAME "CAI"	; 137
-	.NAME "SKIP"	; 140
-	.NAME "TDN"	; 141
-	.NAME "TRN"	; 142
-	.NAME "AOS"	; 143
-	.NAME "SOS"	; 144
-	.NAME "AOJ"	; 145
-	.NAME "SOJ"	; 146
-	.NAME "DMOVE"	; 147
-	.NAME "DMOVN"	; 150
+	.NAME "SKIP"	; 137
+	.NAME "TDN"	; 140
+	.NAME "AOS"	; 141
+	.NAME "SOS"	; 142
+	.NAME "AOJ"	; 143
+	.NAME "SOJ"	; 144
+	.NAME "DMOVE"	; 145
+	.NAME "DMOVN"	; 146
+	.NAME ""	; 147
+	.NAME ""	; 150
 	.NAME ""	; 151
 	.NAME ""	; 152
 	.NAME ""	; 153
 	.NAME ""	; 154
-	.NAME ""	; 155
-	.NAME ""	; 156
-	.NAME "DMOVEM"	; 157
-	.NAME "BLT"	; 160
-	.NAME "BLTB"	; 161
+	.NAME "DMOVEM"	; 155
+	.NAME "BLT"	; 156
+	.NAME "BLTB"	; 157
+	.NAME ""	; 160
+	.NAME ""	; 161
 	.NAME ""	; 162
 	.NAME ""	; 163
 	.NAME ""	; 164
 	.NAME ""	; 165
-	.NAME ""	; 166
-	.NAME ""	; 167
-	.NAME "DADD"	; 170
-	.NAME "DSUB"	; 171
-	.NAME "DMUL"	; 172
-	.NAME "DDIV"	; 173
-	.NAME "DMOD"	; 174
-	.NAME "DDIVU"	; 175
-	.NAME "DMODU"	; 176
+	.NAME "DADD"	; 166
+	.NAME "DSUB"	; 167
+	.NAME "DMUL"	; 170
+	.NAME "DDIV"	; 171
+	.NAME "DMOD"	; 172
+	.NAME "DDIVU"	; 173
+	.NAME "DMODU"	; 174
+	.NAME ""	; 175
+	.NAME ""	; 176
 	.NAME ""	; 177
 	.NAME ""	; 200
-	.NAME ""	; 201
-	.NAME ""	; 202
-	.NAME "ADDM"	; 203
-	.NAME "SUBM"	; 204
-	.NAME "ANDM"	; 205
-	.NAME "IORM"	; 206
-	.NAME "XORM"	; 207
-	.NAME "EQVM"	; 210
-	.NAME "ANDCAM"	; 211
-	.NAME "ORCAM"	; 212
-	.NAME "SETCAM"	; 213
-	.NAME ""	; 214
-	.NAME "TDZ"	; 215
-	.NAME "TRZ"	; 216
-	.NAME "TDO"	; 217
-	.NAME "TRO"	; 220
-	.NAME "TDC"	; 221
-	.NAME "TRC"	; 222
-	.NAME "XCT"	; 223
-	.NAME "PXCT"	; 224
-	.NAME "WAIT"	; 225
-	.NAME "SPL"	; 226
+	.NAME "ADDM"	; 201
+	.NAME "SUBM"	; 202
+	.NAME "ANDM"	; 203
+	.NAME "IORM"	; 204
+	.NAME "XORM"	; 205
+	.NAME "EQVM"	; 206
+	.NAME "ANDCAM"	; 207
+	.NAME "ORCAM"	; 210
+	.NAME "SETCAM"	; 211
+	.NAME ""	; 212
+	.NAME "TDZ"	; 213
+	.NAME "TDO"	; 214
+	.NAME "TDC"	; 215
+	.NAME "XCT"	; 216
+	.NAME "PXCT"	; 217
+	.NAME "WAIT"	; 220
+	.NAME "SPL"	; 221
 
 OPNORG:
 	74
 	111
 	112
-	0
-
-OPNOIM:
-	104
-	105
 	0

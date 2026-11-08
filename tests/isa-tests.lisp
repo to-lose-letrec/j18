@@ -27,10 +27,14 @@
   (is (= 1 (instruction-length #o720007))))  ; SPL 7
 
 (test mnemonics-compose-per-the-naming-rule
-  ;; I before the condition, the PDP-10 stems where it has them, U last.
-  (is (equal "ADDIL"  (word-mnemonic #o200272)))
-  (is (equal "CAILU"  (word-mnemonic #o310272)))
-  (is (equal "TRNE"   (word-mnemonic #o330271)))
+  ;; The condition after the name, U last; an immediate is never spelled
+  ;; as an I-form, and one the assembler refuses is nil.
+  (is (equal "ADDL"   (word-mnemonic #o200272)))
+  (is (equal "CAMLU"  (word-mnemonic #o310272)))
+  (is (equal "TDNE"   (word-mnemonic #o330271)))
+  (is (equal "MOVEM"  (word-mnemonic #o111270)) "a store to an immediate assembles, and traps")
+  (is (null (word-mnemonic #o070274)) "JUMPA takes an address")
+  (is (null (word-mnemonic #o400270)) "DMOVE takes a pair")
   (is (equal "SETCAM" (word-mnemonic #o520006)))
   (is (equal "JUMPA"  (word-mnemonic #o070104)))
   (is (equal "PXCT"   (word-mnemonic #o700103)))
@@ -80,7 +84,7 @@
         MOVE    R1, @-(R2)
         MOVE    R1, 3(R2)
         MOVE    R1, @-3(R2)
-        MOVEI   R1, 30
+        MOVE    R1, #30
         MOVE    R1, @#10060
         MOVE    R1, HERE
         MOVE    R1, @HERE
@@ -91,7 +95,8 @@ HERE:   PUSH    R6, {R0,R1,R2,PC}
         SETZM   (R1)
         SKIP    (R1)
         SKIPE   R1, (R1)
-        CAIE    R1, 5
+        CAME    R1, #5
+        MOVEM   R1, #5
         ADDM    R1, (R2)
         JFCL    3, HERE
         PXCT    2, (R1)
@@ -102,11 +107,12 @@ HERE:   PUSH    R6, {R0,R1,R2,PC}
         JRST    HERE
         .WORD   777777
         .WORD   100070
+        .WORD   70274
 "
-  "Every operand mode, both PC-relative forms, the immediate as its I-form,
-every instruction format, the reg rules (stack, optional, omitted, flags),
-PXCT's bits, SPL's level; then an unassigned opcode and a reserved
-specifier, which are data.")
+  "Every operand mode, both PC-relative forms, the immediate as #, never an
+I-form, every instruction format, the reg rules (stack, optional,
+omitted, flags), PXCT's bits, SPL's level; then an unassigned opcode, a
+reserved specifier and an immediate target, which are data.")
 
 (test disassembly-is-the-inverse-of-assembly
   "Each statement of +every-form+ disassembles to its own text, labels and

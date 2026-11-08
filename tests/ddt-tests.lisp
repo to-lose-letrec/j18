@@ -17,7 +17,7 @@ isa/table.lisp, run bin/j18ops."
   (is (string= (with-output-to-string (s) (write-ddt-tables s))
                (uiop:read-file-string (ddtops-path)))))
 
-(defstruct ddt-tables words opdesc opname opnorg opnoim)
+(defstruct ddt-tables words opdesc opname opnorg)
 
 (defun assemble-ddt-tables ()
   (let ((assembly (assemble-file (ddtops-path))))
@@ -25,7 +25,7 @@ isa/table.lisp, run bin/j18ops."
     (flet ((at (name) (sym-value (lookup (assembly-symbols assembly) name))))
       (make-ddt-tables :words (coerce (assembly-words assembly) 'vector)
                        :opdesc (at "OPDESC") :opname (at "OPNAME")
-                       :opnorg (at "OPNORG") :opnoim (at "OPNOIM")))))
+                       :opnorg (at "OPNORG")))))
 
 (defun table-slot-name (tables slot)
   "The name in SLOT: two SIXBIT words, printed up to the first space."
@@ -46,13 +46,14 @@ isa/table.lisp, run bin/j18ops."
 
 (defun table-mnemonic (tables word)
   "WORD's mnemonic decoded from the assembled tables alone, as DDT is to
-decode it: each descriptor field an index, the names in slots. Nil for
-what DDT prints as a number."
+decode it: each descriptor field an index, the names in slots. Never an
+I-form, since the immediate is the operand's #. Nil for what DDT prints
+as a number."
   (let* ((opcode (ldb +opcode-field+ word))
          (desc (aref (ddt-tables-words tables) (+ (ddt-tables-opdesc tables) opcode)))
          (format (ldb (byte 3 15) desc))
          (kind (ldb (byte 3 12) desc))
-         (imm-rule (ldb (byte 2 8) desc))
+         (refused (= 1 (ldb (byte 2 8) desc)))
          (slot (ldb (byte 8 0) desc))
          (operand-format (= format 0))
          ;; Only the operand format has aux; elsewhere it is SPL's level or 0.
@@ -60,23 +61,17 @@ what DDT prints as a number."
          (immediate (and operand-format (= 2 (ldb +mode-field+ word)) (= 7 (ldb +idx-field+ word))))
          (name (lambda (n) (table-slot-name tables n))))
     (cond ((= kind 7) nil)
-          ((and immediate (or (= imm-rule 0) (table-listed-p tables (ddt-tables-opnoim tables) opcode aux))) nil)
-          (t (let ((spelling
-                     (ecase kind
-                       (0 (let ((n (funcall name (+ slot aux))))
-                            (and (plusp (length n)) (if immediate (concatenate 'string n "I") n))))
-                       ((1 2) (concatenate 'string
-                                           (cond ((not immediate) (funcall name slot))
-                                                 ((= imm-rule 2) (funcall name (1+ slot)))
-                                                 (t (concatenate 'string (funcall name slot) "I")))
-                                           (funcall name aux)               ; OPCOND is slot 0
-                                           (if (= kind 2) "U" "")))
-                       (3 (funcall name (if (zerop aux) slot (1+ slot))))
-                       (4 (funcall name slot))
-                       (5 (and (zerop aux) (if immediate
-                                               (concatenate 'string (funcall name slot) "I")
-                                               (funcall name slot)))))))
-               spelling)))))
+          ((and immediate refused) nil)
+          (t (ecase kind
+               (0 (let ((n (funcall name (+ slot aux))))
+                    (and (plusp (length n)) n)))
+               ((1 2) (concatenate 'string
+                                   (funcall name slot)
+                                   (funcall name aux)               ; OPCOND is slot 0
+                                   (if (= kind 2) "U" "")))
+               (3 (funcall name (if (zerop aux) slot (1+ slot))))
+               (4 (funcall name slot))
+               (5 (and (zerop aux) (funcall name slot))))))))
 
 (test ddt-tables-name-every-instruction
   "Decoded from the assembled tables, every opcode, aux and immediate
@@ -104,7 +99,7 @@ disassembler leaves it out."
 ;;; prints the instruction through CEMIT and returns by POPJ P. Until the
 ;;; ROM has it, the test is skipped.
 
-(defparameter +ddt-typeout+ "TYPINS")
+(defparameter +ddt-typeout+ "TYPOUT")
 
 (defun ddt-expected (text word)
   "What DDT is to print where the Lisp disassembler prints TEXT for WORD:

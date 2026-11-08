@@ -188,15 +188,18 @@ PXCT's bits come from the operand the assembler reads after the name."
 
 (defun word-mnemonic (word)
   "The spelling of the instruction whose first word is WORD, as the
-disassembler prints it. Mask and 12-bit forms are their bare names; a
-reserved aux or an unassigned opcode is nil."
+disassembler prints it: never an I-form, since the immediate is written
+as # in the operand, the canonical form the I-forms abbreviate. Mask and
+12-bit forms are their bare names; a reserved aux, an unassigned opcode,
+and an immediate the assembler refuses, on a target or a pair, are nil."
   (let ((entry (instruction (ldb +opcode-field+ word))))
     (when entry
       (case (instruction-format entry)
         (:operand
-         (compose-mnemonic entry (ldb +aux-field+ word)
-                           (and (= 2 (ldb +mode-field+ word))
-                                (= 7 (ldb +idx-field+ word)))))
+         (unless (and (= 2 (ldb +mode-field+ word))
+                      (= 7 (ldb +idx-field+ word))
+                      (or (instruction-target entry) (eq (instruction-width entry) :pair)))
+           (compose-mnemonic entry (ldb +aux-field+ word) nil)))
         (t (compose-mnemonic entry (if (eq (instruction-aux entry) :level)
                                        (ldb +aux-field+ word)
                                        0)
