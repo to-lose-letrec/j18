@@ -13,6 +13,8 @@ LSTADD=DSYM2+1	; Last address opened
 LSTVAL=LSTADD+1	; Last value printed
 OPENF=LSTVAL+1	; Flag: Whether address is "open" for deposit
 
+TYPSP=OPENF+1	; TYPOUT's stack pointer
+
 RBP=R5		; RAM Base Pointer
 P=R6		; Stack pointer, a little ITS homage
 
@@ -70,7 +72,7 @@ ALTMOD:	MOVE R0,#"$"
 	PUSHJ P,DDTEMT
 	JRST RESTOR
 
-GOTO:	MOVE R0,ORIG
+GOTO:	MOVE R0,ORIG		; $G behavior
 	PUSHJ P,DDTEMT
 	PUSHJ P,CHKNUM
 	SKIPL ARGF(RBP)
@@ -245,3 +247,5 @@ WUTNE:	MOVE R0,#" "
 	PUSHJ P,DDTRST
 	SETZM OPENF(RBP)
 	JRST GETKEY
+
+	.INCLUDE "ddtdis.s"
