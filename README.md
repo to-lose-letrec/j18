@@ -35,6 +35,11 @@ relative to the including file; an error inside it names that file and
 its own line. Inside a macro body `'` joins the text on either side into
 one name, so `I'CELL` with `CELL` passed as `TOIN` is `ITOIN`.
 
+The total on the summary line is the image's length, gaps included. An
+assembly of more than one file or 4K block then lists the words each file
+placed, and the words placed and free in each 4K block. `-q` omits all of
+it.
+
 ## DDT's instruction tables
 
     bin/j18ops [file]

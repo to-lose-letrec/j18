@@ -352,6 +352,27 @@ several, separated by whitespace or commas. An operator always joins."
     (let ((errors (words-of (format nil "~T.INCLUDE \"no-such-file.s\"~%"))))
       (is (search "cannot open" (first errors))))))
 
+(test sizes-count-the-words-each-file-and-block-placed
+  ;; The gap between origins counts for neither, and a statement that
+  ;; crosses a block boundary counts on both sides of it.
+  (let ((dir (uiop:temporary-directory)))
+    (with-open-file (out (merge-pathnames "sizeinc.s" dir) :direction :output :if-exists :supersede)
+      (format out "~T1~%~T2~%~T3~%"))
+    (with-open-file (out (merge-pathnames "sizemain.s" dir) :direction :output :if-exists :supersede)
+      (format out "~T.ORG 7776~%~T.WORD 1,2,3,4~%~T.ORG 20000~%~T.INCLUDE \"sizeinc.s\"~%~T5~%"))
+    (let ((assembly (assemble-file (merge-pathnames "sizemain.s" dir))))
+      (is (null (assembly-errors assembly)))
+      (is (equal '((5 #o7776 #o20003) (3 #o20000 #o20002))
+                 (mapcar #'rest (assembly-file-sizes assembly))))
+      (is (equal '((0 2) (#o10000 2) (#o20000 4)) (assembly-block-sizes assembly)))
+      (let ((report (with-output-to-string (s) (write-sizes assembly s))))
+        (is (search "sizeinc.s" report))
+        (is (search "block 020000-027777         4 words  4092 free" report))))))
+
+(test a-single-file-in-a-single-block-has-no-size-report
+  (is (string= "" (with-output-to-string (s)
+                    (write-sizes (assemble-string (format nil "~T.ORG 100~%~T1~%")) s)))))
+
 (test placing-a-word-on-an-occupied-address-is-an-error
   ;; A backward .ORG into a gap is how the slots are laid below a ROM
   ;; assembled from 100, so it is legal; landing on a word already placed

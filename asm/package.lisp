@@ -19,5 +19,6 @@
            #:assembly-errors #:assembly-error-strings #:assembly-strict #:assembly-entry
            #:stmt #:stmt-line #:stmt-source #:stmt-address #:stmt-size #:stmt-words #:stmt-kind
            #:assemble-string #:assemble-file #:write-image #:write-listing
+           #:assembly-file-sizes #:assembly-block-sizes #:write-sizes
            ;; macros
            #:macro #:macro-name #:macro-parameters #:macro-body #:+expansion-limit+))

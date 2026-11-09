@@ -87,7 +87,8 @@ can spell, then every symbol with its value in octal."
            (unless quiet
              (format t "~A: ~D words at ~6,'0O, entry ~6,'0O -> ~A~%"
                      source (length (assembly-words assembly))
-                     (assembly-origin assembly) (assembly-entry assembly) image))
+                     (assembly-origin assembly) (assembly-entry assembly) image)
+             (write-sizes assembly))
            0))))
 
 (defun main (args)

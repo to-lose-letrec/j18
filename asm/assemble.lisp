@@ -835,3 +835,50 @@ entry, enough to load and start the image by hand, then the errors."
           (assembly-origin assembly) (assembly-entry assembly) (length (assembly-words assembly)))
   (dolist (error (assembly-errors assembly))
     (format stream "~A~%" error)))
+
+;;; Sizes. The image's length spans any gap between origins, so it says
+;;; little about how much code there is. These count the words placed.
+
+(defconstant +size-block+ #o10000 "The block the size report counts against: 4K words.")
+
+(defun assembly-file-sizes (assembly)
+  "A list of (file words low high), one for each source file that placed
+words, in the order the assembler reached them; low and high are the
+lowest and highest addresses it placed, with any gaps between."
+  (let ((sizes '()))
+    (dolist (stmt (assembly-statements assembly) (nreverse sizes))
+      (let ((count (length (stmt-words stmt))))
+        (when (plusp count)
+          (let ((low (stmt-address stmt))
+                (high (+ (stmt-address stmt) count -1))
+                (size (assoc (stmt-file stmt) sizes :test #'equal)))
+            (if size
+                (setf (second size) (+ (second size) count)
+                      (third size) (min (third size) low)
+                      (fourth size) (max (fourth size) high))
+                (push (list (stmt-file stmt) count low high) sizes))))))))
+
+(defun assembly-block-sizes (assembly)
+  "A list of (start words), one for each 4K block holding placed words,
+lowest first. A statement that crosses a boundary counts in both blocks."
+  (let ((counts (make-hash-table)))
+    (dolist (stmt (assembly-statements assembly))
+      (loop for address from (stmt-address stmt)
+            repeat (length (stmt-words stmt))
+            do (let ((start (* +size-block+ (floor address +size-block+))))
+                 (incf (gethash start counts 0)))))
+    (sort (loop for start being the hash-keys of counts using (hash-value words)
+                collect (list start words))
+          #'< :key #'first)))
+
+(defun write-sizes (assembly &optional (stream *standard-output*))
+  "Words placed by each source file and in each 4K block. An assembly of
+one file in one block has nothing to add to its total, so it prints nothing."
+  (let ((files (assembly-file-sizes assembly))
+        (blocks (assembly-block-sizes assembly)))
+    (when (or (rest files) (rest blocks))
+      (loop for (file words low high) in files
+            do (format stream "  ~24A ~5D words  ~6,'0O-~6,'0O~%" (or file "(main)") words low high))
+      (loop for (start words) in blocks
+            do (format stream "  block ~6,'0O-~6,'0O     ~5D words  ~D free~%"
+                       start (+ start +size-block+ -1) words (- +size-block+ words))))))
