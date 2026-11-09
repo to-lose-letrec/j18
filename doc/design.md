@@ -372,6 +372,43 @@ PDP-11-style previous-mode moves were declined with the previous-mode field in S
         POP     ISP, {R0..R6, ST, PC}
 ```
 
+**Handlers that call ordinary code: the carve.** Settled 2026-11-09. A handler that calls functions written to the C ABI needs R6 to be a kernel stack, and it cannot simply trust the R6 it arrived with. There is no banked stack pointer and exec mode does not relocate, so on an entry from user mode R6 is a user virtual address. Nor can ISP serve as that stack: idx 7 is the PC, so nothing addresses through ISP, and ordinary code would need a second calling convention. The PDP-11 answer, testing the saved U bit and loading a kernel stack pointer when it is set, has a race on J18. A higher level can interrupt between any two instructions, including before the outer handler has switched R6. The nested handler then sees U clear, because it interrupted exec code, and pushes through the user's R6 as a physical address. The PDP-11 has no such window only because it banks SP by mode.
+
+The carve divides the process's one stack instead. On entry the handler lowers ISPLIM to M words below ISP and starts R6 at that floor: nested interrupts push their frames into the M-word gap above it, and ordinary code's frames grow down from it into the rest of the process's stack. On the way out ISPLIM goes back, and the handler's own POP restores R6. Nothing reads U, and no global is kept. Two shared routines do it, called through ISP after the handler has saved what it uses, R6 included:
+
+```
+KENTER: MOVE    R0, [PI+1]          ; ISP
+        MOVE    R1, R0
+        SUB     R1, [PI+2]          ; ISP - ISPLIM
+        CAMLEU  R1, #M              ; skip if already carved: R6 is a kernel stack
+         JRST   KCARVE
+        MOVE    R1, [PI+2]
+        PUSH    R6, {R1}            ; ISPLIM as it is, for KLEAVE
+        POPJ    ISP
+KCARVE: MOVE    R1, [PI+2]          ; the old ISPLIM
+        SUB     R0, #M
+        MOVE    R6, R0              ; R6 at the gap's floor, nothing pushed yet
+        MOVEM   R0, [PI+2]          ; ISPLIM raised to it
+        PUSH    R6, {R1}            ; the old ISPLIM, for KLEAVE
+        POPJ    ISP
+
+KLEAVE: POP     R6, {R1}
+        MOVEM   R1, [PI+2]          ; ISPLIM back
+        POPJ    ISP
+
+handler: PUSH   ISP, {R0, R1, R2, R3, R4, R5, R6}
+        PUSHJ   ISP, KENTER
+        ...                         ; ordinary calls on R6
+        PUSHJ   ISP, KLEAVE
+        POP     ISP, {R0, R1, R2, R3, R4, R5, R6, ST, PC}
+```
+
+**Why it has no window.** A handler finds the stack already carved when ISP lies within M words above ISPLIM, and then uses the R6 it has. Otherwise it carves at its own ISP. Interrupts nest strictly, so a nested handler always returns before the code it interrupted resumes, and every handler leaves ISP, ISPLIM and R6 as it found them. An interrupt that arrives before the carve, between moving R6 and raising ISPLIM, or after ISPLIM is restored, therefore carves for itself below an R6 that has nothing live on it yet or any longer, and is gone before that R6 is used. One that arrives while the stack is carved pushes its frames into the gap and its ordinary calls below the current R6. The test that tells the two apart holds only while the process's whole stack is comfortably more than M words above its base ISPLIM, which any sensible stack is.
+
+**The gap's size.** The bounded side gets the fixed budget. Levels nest only upward, so each level's handler is on the stack at most once: M covers seven levels' frames, the two-word entry plus what each saves plus KENTER's return, with a margin for a trap taken inside a handler. Seven levels saving all of R0–R6 come to 70 words. If nested frames ever cross into R6's region, ISPLIM catches it and the stack trap fires. R6 has no fixed budget and no check below, as for any exec-mode stack; a compiler that wants one emits it.
+
+**What it asks of the rest of the system.** A handler that calls nothing, such as the UART handler above, does none of this and costs nothing. Because ISPLIM now changes at run time, it is part of a process's state: a context switch saves and restores it beside ISP, two more moves through PI. A system call that blocks inside ordinary code leaves its R6 frames above the ISP frames the switch pushes, and resuming the process restores both, so the one stack per process holds literally. Tested in tests/handler-tests.lisp: level 6 raised at every instruction boundary of a level-4 handler and level 7 inside that at sampled boundaries, all from a user loop whose R6 points at low core, with the naive U-bit check kept as a control that fails in exactly the window described.
+
 Each device is a 16-word block in the I/O page (see I/O model); APR and PI are the top two blocks.
 
 ## I/O model
@@ -874,6 +911,7 @@ Not yet discussed: interrupts and traps, I/O, privilege modes.
 
 | Date | Decision |
 | --- | --- |
+| 2026-11-09 | Handlers that call ordinary code carve the process's one stack (Protection and privilege, after One interrupt stack per process). The PDP-11 answer, testing the saved U bit and loading a kernel stack pointer, is declined: with no banked SP, a higher level arriving before the outer handler has switched R6 sees U clear and pushes through the user's R6 as a physical address. Instead KENTER, called through ISP, lowers ISPLIM M words below ISP and starts R6 at that floor, so nested frames fill the gap and ordinary code grows down below it; a stack already carved, ISP within M of ISPLIM, keeps its R6. KLEAVE restores ISPLIM and the handler's POP restores R6. No U test and no global; M is bounded by seven levels' frames and guarded by the stack trap; R6 has the rest of the stack, unchecked. ISPLIM becomes per-process state, saved and restored by the context switch. A handler that calls nothing pays nothing. Demonstrated in tests/handler-tests.lisp from a user loop with R6 at 50: level 6 at all 295 boundaries of level 4 clean, level 7 inside it clean, the full sweep being 98,235 trials, and the naive check failing at exactly the six boundaries before R6 is switched, 53 words of low core overwritten. Raised by the Protos session's handler design. |
 | 2026-11-09 | j18as reports sizes. The summary line's total is the image's length, gaps included: the ROM's 9,199 words hold 2,863 placed, the rest being the gap for the I/O page. An assembly of more than one file or 4K block now also lists the words each source file placed, with the addresses it spans, and the words placed and free in each 4K block, so code can be weighed against a bank's ceiling as it is written. Blocks are fixed 4K ranges, since the assembler knows nothing of banks; they line up with the ROM's two. `-q` omits the report. Demonstrated on the ROM: lowcore.s 173, kernel.s 1,683, ddt.s 316, ddtops.s 360, ddtdis.s 331; block 0 holds 1,856 words and block 20000 1,007, leaving 3,089 free. |
 | 2026-11-08 | Typeout separates the parts of an instruction with a bare comma, MIDAS style and the ROM's own: `ADD R1,#5`, `PXCT 2,(R1)`, `PUSH R6,{R0,R1,PC}`. The Lisp disassembler and so the listings follow, and DDT's typeout matches them; the assembler accepts either spacing. In DDT, the first part after the name takes a leading space and each later one a leading comma, which takes a flag: whether a part has printed depends on the path through the earlier phases. Corrected 2026-11-09; this row first said no flag was kept. |
 | 2026-11-08 | DDT's typeout begins, in rom/ddtdis.s, the mnemonic phase complete. TYPOUT takes the instruction's address in R0 and keeps three registers for the whole of it: DESC (R2) the descriptor, IWORD (R3) the word, IADDR (R4) the address, for the extension word; R0 and R1 are the printing registers. It dispatches on the aux kind through KINDTB, eight entries, so kind 7 needs no test of its own: DVAR prints slot+aux, DCOND the name then the condition letters and a U for kind 2, read back from DESC rather than kept in a flag, DCTX XCT or PXCT, DLVL the name, DPLN the name, testing aux only in the operand format. PRNAME prints a slot's two words through SIXWRD, which prints one SIXBIT word, stops at the first zero letter and preserves R2 and R3. A word that is not an instruction, found at any depth before the first character goes out, goes to NINS, which resets the stack to TYPOUT's entry level from TYPSP and prints the word in octal without leading zeros, ITS-style, then returns to TYPOUT's caller. Checks that only the operand phase would reveal, a reserved specifier and a refused immediate, are to be made at the outset, before anything prints. The typeout test runs now and fails on what has a register or an operand, 17,984 of 32,768 words, and will fall as the remaining layers go in. |
