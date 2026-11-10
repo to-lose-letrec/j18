@@ -1,19 +1,22 @@
 	.ORG 20000
 
-DSTK=50		; DDT's stack depth, also where vars begin
-ARGF=DSTK	; Flag: Whether an argument was supplied
-BDNUMF=ARGF+1	; Flag: Whether a digit is outside radix
-SYMF=BDNUMF+1	; Flag: Whether token began with a letter
-DCNT=SYMF+1	; Characters in token - counts past six
+DSTK=50		; DDT's stack depth
+DCNT=DSTK+1	; Characters in token - counts past six
 DNUM=DCNT+1	; Number accumulator, freezes after six
 DSYM1=DNUM+1	; Label buffer, first three SIXBIT characters
 DSYM2=DSYM1+1	; Label buffer, second three SIXBIT characters
 
 LSTADD=DSYM2+1	; Last address opened
 LSTVAL=LSTADD+1	; Last value printed
-OPENF=LSTVAL+1	; Flag: Whether address is "open" for deposit
 
-TYPSP=OPENF+1	; TYPOUT's stack pointer
+TYPSP=LSTVAL+1	; TYPOUT's stack pointer
+
+OPENF=TYPSP+1	; Flag: Whether address is "open" for deposit
+ARGF=OPENF+1	; Flag: Whether an argument was supplied
+BDNUMF=ARGF+1	; Flag: Whether a digit is outside radix
+SYMF=BDNUMF+1	; Flag: Whether token began with a letter
+PARTF=SYMF+1	; Flag: Whether part of a human-readable instruction
+		;	has already been printed.
 
 RBP=R5		; RAM Base Pointer
 P=R6		; Stack pointer, a little ITS homage
