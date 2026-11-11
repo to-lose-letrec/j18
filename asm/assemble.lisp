@@ -73,9 +73,20 @@
        (register-token-p (peek-token parser (1+ distance)))
        (eq (peek-type parser (+ distance 2)) :rparen)))
 
+(defun operand-register (token)
+  "TOKEN's register as an operand's idx, R0-R6. Code 7 there is the PC,
+so neither ISP nor R7 can be written in an operand: ISP is read and
+written through PI."
+  (let ((n (register-name (token-value token))))
+    (when (eql n 7)
+      (signal-semantic-error token "~A cannot be an operand: idx 7 is the PC, and ISP is reached through PI"
+                             (token-value token)))
+    n))
+
 (defun parse-parenthesized-register (parser)
   (expect parser :lparen)
-  (prog1 (parse-register parser)
+  (prog1 (operand-register (peek-token parser 0))
+    (parse-register parser)
     (expect parser :rparen)))
 
 (defun parse-operand (parser)
@@ -113,7 +124,7 @@
     (:identifier
      (if (and (register-token-p token) (not (eq (peek-type parser 1) :lparen)))
          (progn (consume-token parser)
-                (make-operand :mode 0 :idx (register-name (token-value token))))     ; Rn
+                (make-operand :mode 0 :idx (operand-register token)))                ; Rn
          (parse-expression-operand parser)))
     (t (parse-expression-operand parser))))
 

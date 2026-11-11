@@ -405,3 +405,14 @@ error that names the operator."
   (is (string= "000004" (one-word (format nil ".DEFINE H N~%        .LENGTH N~%.TERMIN~%        H |FIND|~%"))))
   (is (search ".LENGTH takes a string"
               (first (assembly-error-strings (assemble-string (format nil "        .LENGTH DUP~%")))))))
+
+(test isp-and-r7-are-not-operand-registers
+  "idx 7 in an operand is the PC, so ISP and R7 there would assemble the
+reserved PC register modes: each spelling is an error naming the register.
+ISP stays legal in reg, where code 7 is the interrupt stack pointer."
+  (dolist (operand '("(ISP)" "ISP" "(ISP)+" "-(ISP)" "@(ISP)+" "@-(ISP)" "3(ISP)" "@3(ISP)" "(R7)" "R7"))
+    (let ((errors (words-of (format nil "        MOVE R0,~A~%" operand))))
+      (is (and (stringp (first errors)) (search "cannot be an operand" (first errors)))
+          "MOVE R0,~A: ~S" operand errors)))
+  (is (string= (one-word (format nil "        RTI~%")) (one-word (format nil "        POP ISP,{ST,PC}~%"))))
+  (is (integerp (first (words-of (format nil "        PUSHJ ISP,0(R1)~%"))))))
