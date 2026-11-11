@@ -1,6 +1,8 @@
 ;;;; driver/j18.lisp -- j18, the emulator from the command line: boot an
 ;;;; image with the terminal as its UART, run it to a stop, report. With
 ;;;; -i, boot and hand over to the REPL with j18/debug in scope instead.
+;;;; With --wait, which bin/j18 passes at a terminal, a halt is reported and
+;;;; the machine kept up for the console key, and a WAIT is slept through.
 
 (defpackage #:j18/run
   (:use #:cl #:j18/debug)
@@ -13,13 +15,13 @@
   (:report (lambda (c s) (write-string (usage-message c) s))))
 
 (defparameter +usage+
-  "usage: j18 [-i] [-s symbols] [--origin n] [--entry n] [--budget n] [--divisor n] [--memory words] image.img")
+  "usage: j18 [-i] [--wait] [-s symbols] [--origin n] [--entry n] [--budget n] [--divisor n] [--memory words] image.img")
 
 (defun parse-arguments (args)
-  "A plist :image :sym :origin :entry :budget :divisor :memory :interactive;
-numbers are octal, as addresses are everywhere else; --memory is a size
-in words, 200000 for a 64K machine."
-  (let (image sym origin entry budget divisor memory interactive)
+  "A plist :image :sym :origin :entry :budget :divisor :memory :interactive
+:wait; numbers are octal, as addresses are everywhere else; --memory is a
+size in words, 200000 for a 64K machine."
+  (let (image sym origin entry budget divisor memory interactive wait)
     (loop while args
           do (let ((arg (pop args)))
                (flet ((value ()
@@ -29,6 +31,7 @@ in words, 200000 for a 64K machine."
                         (or (ignore-errors (parse-integer text :radix 8))
                             (error 'usage-error :message (format nil "~A is not an octal number" text)))))
                  (cond ((string= arg "-i") (setf interactive t))
+                       ((string= arg "--wait") (setf wait t))
                        ((string= arg "-s") (setf sym (value)))
                        ((string= arg "--origin") (setf origin (number (value))))
                        ((string= arg "--entry") (setf entry (number (value))))
@@ -41,25 +44,49 @@ in words, 200000 for a 64K machine."
                        (t (setf image arg))))))
     (unless image (error 'usage-error :message "no image"))
     (list :image image :sym sym :origin origin :entry entry
-          :budget budget :divisor divisor :memory memory :interactive interactive)))
+          :budget budget :divisor divisor :memory memory :interactive interactive :wait wait)))
 
 (defun report (reason detail)
   "The stop line, the registers, and the next few instructions."
   (format t "~&~A~%~A~%" (stop-line reason detail) (register-block))
   (dis (r :pc) 4))
 
-(defun run (&key image sym origin entry budget divisor memory interactive)
+(defun status (reason detail)
+  "0 for HALT 0, 1 for any other stop."
+  (if (and (eq reason :halted) (zerop detail)) 0 1))
+
+(defun wake ()
+  "Poll the devices until an interrupt wakes the machine: t, or nil on
+Ctrl-C. Halted, only level 7 wakes it, which is the console key."
+  (handler-case
+      (loop (j18/emu:poll-devices *m*)
+            (j18/emu:take-interrupt *m*)
+            (when (eq (j18/emu:state *m*) :running) (return t))
+            (sleep 1/100))
+    #+sbcl (sb-sys:interactive-interrupt () nil)))
+
+(defun run (&key image sym origin entry budget divisor memory interactive wait)
   (boot image :sym sym :origin origin :entry entry :divisor (or divisor 0)
         :memory-words (or memory j18/isa:+memory-words+)
         :quiet (not interactive))
   (if interactive
       :repl
-      (multiple-value-bind (reason detail)
-          (let ((*standard-output* (make-broadcast-stream)))   ; the stop line is printed by REPORT
-            (proceed :budget (or budget most-positive-fixnum)))
-        (finish-output)
-        (report reason detail)
-        (if (and (eq reason :halted) (zerop detail)) 0 1))))
+      (let ((limit (and budget (+ (j18/emu:icount *m*) budget))))
+        (loop
+          (multiple-value-bind (reason detail)
+              (let ((*standard-output* (make-broadcast-stream)))   ; the stop line is printed by REPORT
+                (proceed :budget (if limit (max 0 (- limit (j18/emu:icount *m*))) most-positive-fixnum)))
+            (finish-output)
+            (case (and wait reason)
+              (:waiting                       ; asleep for an interrupt, as a machine should be
+               (unless (wake) (report :interrupted nil) (return 1)))
+              (:halted
+               (report reason detail)
+               (format t "^Z presses the console key, ^C exits~%")
+               (finish-output)
+               (unless (wake) (return (status reason detail))))
+              (t (report reason detail)
+                 (return (status reason detail)))))))))
 
 (defun main (args)
   "Run per ARGS; the exit status, 0 for HALT 0 and 1 for any other stop,

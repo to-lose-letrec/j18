@@ -52,18 +52,22 @@ fails while the file is stale.
 
 ## Running
 
-    bin/j18 [-i] [-s symbols] [--origin n] [--entry n] [--budget n] [--divisor n]
-            [--memory words] image.img
+    bin/j18 [-i] [--wait] [-s symbols] [--origin n] [--entry n] [--budget n]
+            [--divisor n] [--memory words] image.img
 
 The terminal is the UART, and `^Z` is the console key, the level-7
-device at 10020 that DDT answers; the machine never sees it as a character,
-and at a terminal it no longer suspends the emulator. The image loads at the origin and starts at the
-entry from the `.sym` beside it, or from the options, octal. `--memory`
+device at 10020 that DDT answers; the machine never sees it as a
+character, and at a terminal it no longer suspends the emulator. The
+image loads at the origin and starts at the entry from the `.sym` beside
+it, or from the options, octal. `--memory`
 sizes physical memory in words, `200000` for a 64K machine; a reference
 past the top traps as a nonexistent-memory fault, and APR word 6 holds the
 last address so a ROM can find the top without probing. Whatever stops
 the machine, the driver prints the stop line, the registers and the next
-few instructions, and exits 0 for `HALT 0` and 1 otherwise. With `-i` it
+few instructions, and exits 0 for `HALT 0` and 1 otherwise. At a terminal
+`bin/j18` adds `--wait`: a halt is reported and the machine kept up, so
+`^Z` can resume it through level 7, and `^C` exits; a `WAIT` sleeps until
+an interrupt instead of stopping. Through a pipe nothing waits. With `-i` it
 boots and lands in the REPL with `j18/debug` in scope instead of running:
 
     (proceed)          run to a halt, breakpoint, unhandled trap or Ctrl-C
