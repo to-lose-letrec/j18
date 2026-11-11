@@ -10,8 +10,9 @@ LSTADD=DSYM2+1	; Last address opened
 LSTVAL=LSTADD+1	; Last value printed
 
 TYPSP=LSTVAL+1	; TYPOUT's stack pointer
+INSLEN=TYPSP+1	; Instruction length, set in TYPOUT's routines
 
-OPENF=TYPSP+1	; Flag: Whether address is "open" for deposit
+OPENF=INSLEN+1	; Flag: Whether address is "open" for deposit
 ARGF=OPENF+1	; Flag: Whether an argument was supplied
 BDNUMF=ARGF+1	; Flag: Whether a digit is outside radix
 SYMF=BDNUMF+1	; Flag: Whether token began with a letter
@@ -104,11 +105,12 @@ SLASH:	PUSHJ P,DDTEMT
 NASLSH:	MOVE R0,LSTVAL(RBP)
 SOUT:	CAMLEU R0,@#MEMTOP
 	 JRST MTPERR
+
 	SETOM OPENF(RBP)
 	MOVEM R0,LSTADD(RBP)
-	MOVE R0,(R0)
-	MOVEM R0,LSTVAL(RBP)
-	PUSHJ P,DDTPT6
+	MOVE R2,(R0)
+	MOVEM R2,LSTVAL(RBP)
+	PUSHJ P,TYPOUT
 	PUSHJ P,DDTTAB
 
 	PUSHJ P,DDTRST
@@ -142,7 +144,7 @@ DCR:	PUSHJ P,DPOSIT
 DLF:	PUSHJ P,DPOSIT
 	PUSHJ P,DDTCRL
 	MOVE R0,LSTADD(RBP)
-	AOSN R0
+	ADDN R0,INSLEN(RBP)
 	 JRST MTPERR
 DTAIL:	PUSHJ P,DDTPT6
 	MOVE R0,#"/"
