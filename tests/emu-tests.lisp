@@ -1126,6 +1126,77 @@ it, and the request drops."
     (is (= 1 (ldb +csr-ready+ (read-word cpu #o10060))))
     (is (= (ash 1 4) (irq cpu)))))
 
+;;; The console key.
+
+(defun key-cpu (octets)
+  "A fresh cpu with the console key at block 1 and the UART behind the
+key's filter, OCTETS queued on the host side; the key is returned second."
+  (let* ((cpu (fresh-cpu))
+         (key (make-console-key cpu)))
+    (make-uart cpu :input (key-filter (list-input octets) key))
+    (values cpu key)))
+
+(test console-key-resets-at-level-7-disabled-and-up
+  (let ((cpu (key-cpu nil)))
+    (is (= +key-level+ (read-word cpu #o10020)))        ; KYCSR: level 7, not enabled, not READY
+    (is (= 0 (irq cpu)))))
+
+(test console-key-requests-level-7-only-when-enabled-and-the-take-drops-it
+  (multiple-value-bind (cpu key) (key-cpu nil)
+    (press-key key)
+    (is (= 1 (ldb +csr-ready+ (read-word cpu #o10020))))
+    (is (= 0 (irq cpu)))                                ; pressed, but not enabled
+    (write-word cpu #o10020 (logior #o100 +key-level+)) ; KYCSR: enabled
+    (is (= (ash 1 7) (irq cpu)))
+    (press-key key)                                     ; a second press is the same press
+    (write-word cpu #o10021 0)                          ; KYTAKE
+    (is (= 0 (ldb +csr-ready+ (read-word cpu #o10020))))
+    (is (= 0 (irq cpu)))))
+
+(test console-key-filter-takes-control-z-out-of-the-uart-input
+  (multiple-value-bind (cpu key) (key-cpu (list #o101 +key-code+ +key-code+ #o102))
+    (declare (ignore cpu))
+    (let ((rx (aref (devices (device-cpu key)) 2)))
+      (device-poll rx)
+      (is (= #o101 (buffer rx)))
+      (is (= 0 (ldb +csr-ready+ (csr key))))            ; not yet: the A was all that was asked for
+      (write-word (device-cpu key) #o10042 0)           ; URTAKE
+      (device-poll rx)
+      (is (= #o102 (buffer rx)))                        ; the two ^Zs never reach the UART
+      (is (= 1 (ldb +csr-ready+ (csr key)))))))
+
+(test console-key-wakes-a-halted-machine-into-slot-56
+  "HALT is a dead stop to everything but level 7. With the key and level 7
+enabled, a ^Z on the console enters the level-7 slot with the HALT's PC
+and the old ST in the frame; the handler's take and RTI resume after it."
+  (let ((cpu (key-cpu (list +key-code+))))
+    (setf (st cpu) 0 (isp cpu) #o600 (isplim cpu) #o500)
+    (write-word cpu #o17740 (ash 1 7))                  ; PI: level 7 enabled
+    (write-word cpu #o10020 (logior #o100 +key-level+)) ; KYCSR: enabled
+    (load-words cpu #o1000 (halt 5) (halt 6))
+    (load-words cpu (level-slot 7) (w #o07 0 3 7 4) #o2000)   ; JUMPA @#2000
+    (load-words cpu #o2000
+                (w #o11 0 3 7 0) #o10021                ; MOVEM R0, @#KYTAKE
+                +rti+)
+    (setf (pc cpu) #o1000 (state cpu) :running)
+    (cycle cpu)                                         ; the HALT, before the key is polled
+    (is (eq :halted (state cpu)))
+    (is (= 5 (halt-code cpu)))
+    (is (eq :halted (run cpu :budget 100)))             ; polled, woken, taken, resumed into HALT 6
+    (is (= 6 (halt-code cpu)))
+    (is (= #o600 (isp cpu)))                            ; the frame is gone
+    (is (= 0 (irq cpu)))))
+
+(test console-key-is-held-off-only-at-pri-7
+  (multiple-value-bind (cpu key) (key-cpu nil)
+    (write-word cpu #o17740 (ash 1 7))
+    (write-word cpu #o10020 (logior #o100 +key-level+))
+    (press-key key)
+    (setf (st cpu) (dpb 6 +st-pri+ 0))
+    (is (= 7 (pending-level cpu)))
+    (setf (st cpu) (dpb 7 +st-pri+ 0))
+    (is (null (pending-level cpu)))))
+
 ;;; The whole line: the source file assembled, written in the dense
 ;;; layout, read back, loaded at 0, run from reset, out of the UART.
 

@@ -5,7 +5,7 @@ if [ -n "$raw" ]; then
     saved=$(stty -g)
     trap 'stty "$saved"' EXIT
     trap 'exit 130' INT TERM
-    stty -icanon -echo -icrnl
+    stty -icanon -echo -icrnl susp undef   # ^Z is the console key, not suspend
 fi
 sbcl --noinform --no-sysinit --no-userinit --disable-debugger \
      --load "$(dirname "$0")/../driver/run.lisp" --end-toplevel-options j18 "$@"

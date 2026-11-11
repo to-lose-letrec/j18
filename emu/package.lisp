@@ -25,4 +25,6 @@
            #:+csr-ready+ #:+csr-error+ #:+csr-enable+ #:+csr-level+
            #:ready #:requesting-p #:refresh-requests #:install-device #:poll-devices
            #:apr #:pi-device #:+apr-block+ #:+pi-block+
-           #:uart #:uart-rx #:uart-tx #:make-uart #:stream-input #:divisor #:buffer #:+uart-level+))
+           #:uart #:uart-rx #:uart-tx #:make-uart #:stream-input #:divisor #:buffer #:+uart-level+
+           #:console-key #:make-console-key #:press-key #:key-filter
+           #:+key-level+ #:+key-block+ #:+key-code+))

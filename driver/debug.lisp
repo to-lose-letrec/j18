@@ -242,7 +242,7 @@ an unhandled trap; the budget; Ctrl-C. Returns the reason and a detail."
   "A fresh machine in *M* with IMAGE loaded at ORIGIN and PC at ENTRY, both
 defaulting from the .sym file beside the image when there is one, a
 UART on INPUT and OUTPUT with DIVISOR cycles per character, 0 for no
-timing, and MEMORY-WORDS of physical memory, the whole address space
+timing, the console key, pressed by a ^Z in INPUT, and MEMORY-WORDS of physical memory, the whole address space
 unless a smaller machine is wanted. Returns the machine."
   (let* ((sym-path (or sym (probe-file (make-pathname :type "sym" :defaults image))))
          (table (if sym-path (read-symbols sym-path) (make-hash-table :test 'equal)))
@@ -251,8 +251,10 @@ unless a smaller machine is wanted. Returns the machine."
          (cpu (j18/emu:cpu-reset (make-instance 'j18/emu:j18-cpu :memory-words memory-words))))
     (install-symbols table)
     (setf *breakpoints* '())
-    (setf (j18/emu:divisor (j18/emu:make-uart cpu :input (j18/emu:stream-input input) :output output))
-          divisor)
+    (let ((key (j18/emu:make-console-key cpu)))       ; ^Z on the console presses it
+      (setf (j18/emu:divisor (j18/emu:make-uart cpu :input (j18/emu:key-filter (j18/emu:stream-input input) key)
+                                                    :output output))
+            divisor))
     (let ((words (j18/emu:load-image cpu (read-octets image) :address origin)))
       (setf (j18/emu:pc cpu) entry
             *m* cpu)
