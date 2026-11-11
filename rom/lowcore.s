@@ -1,6 +1,10 @@
 	.ORG 0
 	JUMPA COLD
 
+; Keyboard interrupt setup
+KYCSR=10020
+KYTAKE=10021
+
 ; Some setup for the UART
 URCSR=10040	; Receiver status: READY at 17
 URBUF=10041	; The character, readable any number of times
@@ -76,7 +80,7 @@ IVECS:	DDTENT	; 40: A DDT breakpoint
 	DISMIS	; 50
 	DISMIS	; 52
 	DISMIS	; 54
-	DISMIS	; 56: The console key for DDT, later
+	KEYENT	; 56: The console key for DDT
 	XILLEG	; 60
 	XPRIV	; 62
 	XBND	; 64
@@ -91,6 +95,13 @@ XBND:	HALT 64
 XTRC:	HALT 66
 XSTK:	HALT 70
 
+KEYENT:	MOVEM R0,KYTAKE
+	PUSH ISP,{R0,R1}
+	MOVEA R0,ICONS
+	MOVE R1,#CONTAB
+	BLT R0,CONTAB+[ICONE-ICONS]-1
+	POP ISP,{R0,R1}
+	JUMPA DDTENT
 
 ; Primitive system calls begin here.
 

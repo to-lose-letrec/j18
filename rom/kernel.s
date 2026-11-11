@@ -107,6 +107,11 @@ COLD:	MOVEA SCR1,ICONS	; The console table
 	MOVE SCR2,#RAMVARS
 	BLT SCR1,RAMVARS+[INITE-INITS]-1
 
+	MOVE SCR1,#200		; Enable the console key in PI, sets bit 7
+	MOVEM SCR1,PI
+	MOVE SCR1,#107		; Enable interrupt bit 6, level 7 in bits 0-2
+	MOVEM SCR1,KYCSR
+
 	MOVE SCR1,[APR+6]	; The top of memory
 	MOVEM SCR1,MEMTOP
 	MOVEM SCR1,[PI+1]	; ISP: Interrupt stack starts at the top

@@ -150,3 +150,40 @@ extension word varied, printed by the ROM's DDT and by isa/disassemble."
           (is (= (* 64 #o1000) count))
           (is (null wrong) "~D of ~D wrong, first ~{~A~^; ~}" (length wrong) count
               (subseq (reverse wrong) 0 (min 10 (length wrong))))))))
+
+;;; The console key under the ROM: COLD enables it, slot 56 takes the
+;;; press, puts the ROM's console table back and joins DDTENT, and $P
+;;; resumes whatever the key interrupted.
+
+(test console-key-enters-the-roms-ddt-and-proceed-resumes-the-forth
+  "With the Forth idle at its prompt and CEMIT scribbled, ^Z reaches DDT,
+which prints its * through the restored table; $P returns to the Forth,
+which still computes, and the interrupt stack is back where it was."
+  (let* ((assembly (assemble-file (asdf:system-relative-pathname :j18 "rom/kernel.s")))
+         (table (assembly-symbols assembly))
+         (output (make-string-output-stream))
+         (queue '())
+         (cpu (cpu-reset (make-instance 'j18-cpu)))
+         (key (make-console-key cpu)))
+    (is (null (assembly-errors assembly)))
+    (make-uart cpu :output output
+                   :input (key-filter (lambda () (pop queue)) key))
+    (replace (memory cpu) (assembly-words assembly) :start1 (assembly-origin assembly))
+    (flet ((type-in (text)
+             (setf queue (append queue (map 'list #'char-code text)))
+             (run cpu :budget 2000000)
+             (get-output-stream-string output))
+           (at (name) (sym-value (lookup table name))))
+      (type-in "")                                        ; COLD, then the Forth waits for a key
+      (let ((isp (isp cpu))
+            (cemit (at "CEMIT")))
+        (is (search "3" (type-in (format nil "1 2 + .~C" #\Return))))
+        (setf (aref (memory cpu) cemit) 0)                ; a program has scribbled the console
+        (is (search "*" (type-in (string (code-char +key-code+)))))
+        (is (= 7 (ldb +st-pri+ (st cpu))))                ; inside the key's level, DDT waiting for input
+        (is (= (at "REMIT") (aref (memory cpu) cemit)))
+        (type-in (format nil "~CP" (code-char #o33)))
+        (is (search "7" (type-in (format nil "3 4 + .~C" #\Return))))
+        (is (eq :running (state cpu)))
+        (is (= 0 (ldb +st-pri+ (st cpu))))
+        (is (= isp (isp cpu)))))))
