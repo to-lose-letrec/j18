@@ -153,6 +153,7 @@ ILATST:	LASTH
 IDP:	RDICT*2	; DP also needs a byte address
 IS0:	0	; Data stack base
 ILIMIT:	0	; Upper limit for the dictionary
+IBLK:	0	; Disk block input tracking, 0 meaning "terminal input"
 INITE:
 
 RAMP=RAMVARS+[INITE-INITS]
@@ -743,7 +744,10 @@ EXIT:	POP RSP,IP
 	NEXT
 
 	CODE |QUIT|,XQUIT
-QUIT:	MOVE RSP,S0	; Compute RSP from S0, as COLD sets it
+QUIT:	MOVE SCR1,#RTIB*2
+	MOVEM SCR1,TIB	; Reset TIB, no matter how we landed here
+	SETZM BLK	; Reset back to the terminal for input
+	MOVE RSP,S0	; Compute RSP from S0, as COLD sets it
 	MOVEA RSP,-DSTKL(RSP)
 	SETZM STATE
 	MOVEA IP,QTHD
@@ -1140,6 +1144,7 @@ VAR |STATE|,XSTATE,STATE
 VAR |LATEST|,XLATST,LATST
 VAR |DP|,XDP,DP
 VAR |S0|,XS0,S0
+VAR |BLK|,XBLK,BLK
 
 CONST |BL|,XBL
 	40
