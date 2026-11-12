@@ -42,7 +42,8 @@
                (:file "emu/skip")
                (:file "emu/device")
                (:file "emu/uart")
-               (:file "emu/key")))
+               (:file "emu/key")
+               (:file "emu/disk")))
 
 (asdf:defsystem #:j18/as
   :description "j18as: the assembler from the command line."
@@ -53,6 +54,11 @@
   :description "j18ops: DDT's instruction tables, rom/ddtops.s, from the instruction table."
   :depends-on (#:j18/isa)
   :components ((:file "driver/ops")))
+
+(asdf:defsystem #:j18/disk
+  :description "j18disk: a disk image, a boot block and text files, in the dense layout."
+  :depends-on (#:j18/isa)
+  :components ((:file "driver/disk")))
 
 (asdf:defsystem #:j18/debug
   :description "REPL conveniences over the emulator: boot, proceed, step, breakpoints, peek, dis."
@@ -65,7 +71,7 @@
   :components ((:file "driver/j18")))
 
 (asdf:defsystem #:j18/tests
-  :depends-on (#:j18 #:j18/as #:j18/debug #:j18/run #:fiveam)
+  :depends-on (#:j18 #:j18/as #:j18/debug #:j18/run #:j18/disk #:fiveam)
   :components ((:file "tests/package")
                (:file "tests/words")
                (:file "tests/isa-tests")

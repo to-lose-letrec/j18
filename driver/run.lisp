@@ -9,7 +9,7 @@
 
 (let* ((args (uiop:command-line-arguments))
        (driver (first args))
-       (system (cdr (assoc driver '(("j18as" . "j18/as") ("j18" . "j18/run") ("j18ops" . "j18/ops")) :test #'string=))))
+       (system (cdr (assoc driver '(("j18as" . "j18/as") ("j18" . "j18/run") ("j18ops" . "j18/ops") ("j18disk" . "j18/disk")) :test #'string=))))
   (unless system
     (format *error-output* "run.lisp: no driver ~A~%" driver)
     (uiop:quit 2))

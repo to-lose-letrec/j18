@@ -15,13 +15,13 @@
   (:report (lambda (c s) (write-string (usage-message c) s))))
 
 (defparameter +usage+
-  "usage: j18 [-i] [--wait] [-s symbols] [--origin n] [--entry n] [--budget n] [--divisor n] [--memory words] image.img")
+  "usage: j18 [-i] [--wait] [-s symbols] [--origin n] [--entry n] [--budget n] [--divisor n] [--memory words] [--disk image.dsk] image.img")
 
 (defun parse-arguments (args)
   "A plist :image :sym :origin :entry :budget :divisor :memory :interactive
-:wait; numbers are octal, as addresses are everywhere else; --memory is a
+:wait :disk; numbers are octal, as addresses are everywhere else; --memory is a
 size in words, 200000 for a 64K machine."
-  (let (image sym origin entry budget divisor memory interactive wait)
+  (let (image sym origin entry budget divisor memory interactive wait disk)
     (loop while args
           do (let ((arg (pop args)))
                (flet ((value ()
@@ -38,13 +38,15 @@ size in words, 200000 for a 64K machine."
                        ((string= arg "--budget") (setf budget (number (value))))
                        ((string= arg "--divisor") (setf divisor (number (value))))
                        ((string= arg "--memory") (setf memory (number (value))))
+                       ((string= arg "--disk") (setf disk (value)))
                        ((and (plusp (length arg)) (char= (char arg 0) #\-))
                         (error 'usage-error :message (format nil "unknown option ~A" arg)))
                        (image (error 'usage-error :message "one image at a time"))
                        (t (setf image arg))))))
     (unless image (error 'usage-error :message "no image"))
     (list :image image :sym sym :origin origin :entry entry
-          :budget budget :divisor divisor :memory memory :interactive interactive :wait wait)))
+          :budget budget :divisor divisor :memory memory :interactive interactive :wait wait
+          :disk disk)))
 
 (defun report (reason detail)
   "The stop line, the registers, and the next few instructions."
@@ -65,8 +67,8 @@ Ctrl-C. Halted, only level 7 wakes it, which is the console key."
             (sleep 1/100))
     #+sbcl (sb-sys:interactive-interrupt () nil)))
 
-(defun run (&key image sym origin entry budget divisor memory interactive wait)
-  (boot image :sym sym :origin origin :entry entry :divisor (or divisor 0)
+(defun run (&key image sym origin entry budget divisor memory interactive wait disk)
+  (boot image :sym sym :origin origin :entry entry :divisor (or divisor 0) :disk disk
         :memory-words (or memory j18/isa:+memory-words+)
         :quiet (not interactive))
   (if interactive

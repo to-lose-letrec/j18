@@ -50,10 +50,21 @@ unwritten registers DDT's typeout reads. The file is generated, never edited;
 after a change to the instruction table, run it again. The test suite
 fails while the file is stale.
 
+## Disk images
+
+    bin/j18disk -o image.dsk [--boot boot.img] [--blocks n] [file ...]
+
+builds a disk in the dense layout, 2,048 words to a block. `--boot` puts an
+assembled image in block 0, warning unless its first two words are BOOTBL
+in SIXBIT. Each text file then starts a fresh block from 1, two characters
+to a word as LDB reads them, split only where a line ends and padded with
+spaces, so LOAD has source to read. `--blocks`, octal, pads the image with
+empty blocks. The block map is printed in octal.
+
 ## Running
 
     bin/j18 [-i] [--wait] [-s symbols] [--origin n] [--entry n] [--budget n]
-            [--divisor n] [--memory words] image.img
+            [--divisor n] [--memory words] [--disk image.dsk] image.img
 
 The terminal is the UART, and `^Z` is the console key, the level-7
 device at 10020 that DDT answers; the machine never sees it as a
@@ -62,7 +73,10 @@ image loads at the origin and starts at the entry from the `.sym` beside
 it, or from the options, octal. `--memory`
 sizes physical memory in words, `200000` for a 64K machine; a reference
 past the top traps as a nonexistent-memory fault, and APR word 6 holds the
-last address so a ROM can find the top without probing. Whatever stops
+last address so a ROM can find the top without probing. `--disk` puts
+an image file in the disk controller at 10100, written through on every
+write and write-protected if the host won't let it be written; without
+it the drive is empty and PRESENT is clear. Whatever stops
 the machine, the driver prints the stop line, the registers and the next
 few instructions, and exits 0 for `HALT 0` and 1 otherwise. At a terminal
 `bin/j18` adds `--wait`: a halt is reported and the machine kept up, so

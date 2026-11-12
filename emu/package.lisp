@@ -27,4 +27,6 @@
            #:apr #:pi-device #:+apr-block+ #:+pi-block+
            #:uart #:uart-rx #:uart-tx #:make-uart #:stream-input #:divisor #:buffer #:+uart-level+
            #:console-key #:make-console-key #:press-key #:key-filter
-           #:+key-level+ #:+key-block+ #:+key-code+))
+           #:+key-level+ #:+key-block+ #:+key-code+
+           #:disk #:make-disk #:disk-octets #:disk-path #:disk-read-only #:disk-latency #:disk-size
+           #:+disk-block+ #:+disk-level+ #:+disk-present+ #:+block-words+ #:+block-octets+ #:+disk-errors+))

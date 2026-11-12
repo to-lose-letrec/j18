@@ -1221,3 +1221,105 @@ and the old ST in the frame; the handler's take and RTI resume after it."
     (let ((listing (with-output-to-string (s) (write-listing assembly s))))
       (is (search "000000  101270 000030" listing))
       (is (search "000013  010000" listing)))))
+
+;;; The disk controller.
+
+(defun disk-medium (blocks)
+  "BLOCKS blocks in the dense layout, word i of block b holding b*10000+i."
+  (pack-words (loop for b below blocks
+                    append (loop for i below +block-words+ collect (logand #o777777 (+ (* b #o10000) i))))))
+
+(defun disk-cpu (&key (blocks 3) (latency 0) read-only path (octets (and blocks (disk-medium blocks))))
+  (let* ((cpu (fresh-cpu))
+         (disk (make-disk cpu :octets octets :latency latency :read-only read-only :path path)))
+    (values cpu disk)))
+
+(defun disk-command (cpu command block address count)
+  (write-word cpu #o10102 block)
+  (write-word cpu #o10104 address)
+  (write-word cpu #o10105 count)
+  (write-word cpu #o10101 command))
+
+(defun settle (cpu &optional (polls 1))
+  (loop repeat polls do (incf (icount cpu) 1000) (poll-devices cpu)))
+
+(test disk-resets-idle-at-level-5-and-says-what-it-holds
+  (let ((cpu (disk-cpu)))
+    (is (= (logior (ash 1 17) (ash 1 15) +disk-level+) (read-word cpu #o10100)))   ; READY, PRESENT, level 5
+    (is (= 3 (read-word cpu #o10107)))                                               ; DKSIZE
+    (is (= 0 (read-word cpu #o10101))))                                              ; DKCMD reads 0
+  (let ((cpu (disk-cpu :blocks nil)))
+    (is (= (logior (ash 1 17) +disk-level+) (read-word cpu #o10100)))               ; no PRESENT
+    (is (= 0 (read-word cpu #o10107)))))
+
+(test disk-read-moves-the-block-when-ready-returns
+  "READY drops for the latency and the words arrive with it; a short read
+takes the start of the block, and the registers stay as written."
+  (let ((cpu (disk-cpu :latency 50)))
+    (disk-command cpu 1 2 #o40000 #o10)
+    (is (= 0 (ldb +csr-ready+ (read-word cpu #o10100))))
+    (is (= 0 (aref (memory cpu) #o40000)))                    ; not yet
+    (settle cpu)
+    (is (= 1 (ldb +csr-ready+ (read-word cpu #o10100))))
+    (is (= 0 (ldb +csr-error+ (read-word cpu #o10100))))
+    (is (equal (loop for i below #o10 collect (+ #o20000 i))
+               (coerce (subseq (memory cpu) #o40000 #o40010) 'list)))
+    (is (= 0 (aref (memory cpu) #o40010)))                    ; past the count, untouched
+    (is (equal '(2 #o40000 #o10) (list (read-word cpu #o10102) (read-word cpu #o10104) (read-word cpu #o10105))))))
+
+(test disk-write-zero-fills-the-block-and-reads-back
+  (let ((cpu (disk-cpu)))
+    (loop for i below 4 do (setf (aref (memory cpu) (+ #o40000 i)) (+ #o777000 i)))
+    (disk-command cpu 2 1 #o40000 4)
+    (disk-command cpu 1 1 #o50000 #o4000)
+    (is (equal (list #o777000 #o777001 #o777002 #o777003 0 0)
+               (coerce (subseq (memory cpu) #o50000 #o50006) 'list)))
+    (is (= 0 (aref (memory cpu) #o53777)))
+    (disk-command cpu 1 2 #o50000 1)                          ; block 2 untouched
+    (is (= #o20000 (aref (memory cpu) #o50000)))))
+
+(test disk-errors-say-why-and-the-next-command-clears-them
+  (flet ((err (cpu) (list (ldb +csr-error+ (read-word cpu #o10100)) (read-word cpu #o10106))))
+    (let ((cpu (disk-cpu :blocks nil)))
+      (disk-command cpu 1 0 #o40000 1)
+      (is (equal '(1 1) (err cpu))))                          ; no medium
+    (let ((cpu (disk-cpu)))
+      (disk-command cpu 1 3 #o40000 1)
+      (is (equal '(1 2) (err cpu)))                           ; out of range
+      (disk-command cpu 1 0 #o40000 0)
+      (is (equal '(1 3) (err cpu)))                           ; bad count
+      (disk-command cpu 1 0 #o40000 #o4001)
+      (is (equal '(1 3) (err cpu)))
+      (disk-command cpu 1 0 (- (memtop cpu) 2) 4)
+      (is (equal '(1 7) (err cpu)))                           ; DMA past MEMTOP
+      (disk-command cpu 1 0 #o40000 1)
+      (is (equal '(0 0) (err cpu))))                          ; cleared by the next command
+    (let ((cpu (disk-cpu :read-only t)))
+      (disk-command cpu 2 0 #o40000 1)
+      (is (equal '(1 6) (err cpu))))))                        ; write-protected
+
+(test disk-ignores-a-command-while-busy-and-interrupts-when-done
+  (let ((cpu (disk-cpu :latency 50)))
+    (write-word cpu #o10100 (logior #o100 +disk-level+))      ; enabled
+    (is (= (ash 1 5) (irq cpu)))                              ; idle and enabled: READY requests
+    (disk-command cpu 1 0 #o40000 1)
+    (is (= 0 (irq cpu)))
+    (disk-command cpu 1 2 #o40000 1)                          ; busy: ignored, though the registers take it
+    (settle cpu)
+    (is (= 0 (aref (memory cpu) #o40000)))                    ; block 0's word 0, not block 2's
+    (is (= (ash 1 5) (irq cpu)))))
+
+(test disk-write-goes-through-to-the-image-file
+  (uiop:with-temporary-file (:pathname path :element-type '(unsigned-byte 8))
+    (with-open-file (out path :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
+      (write-sequence (disk-medium 2) out))
+    (let ((cpu (disk-cpu :blocks nil :octets nil :path path)))
+      (is (= 2 (read-word cpu #o10107)))
+      (setf (aref (memory cpu) #o40000) #o123456)
+      (disk-command cpu 2 1 #o40000 1)
+      (is (= 0 (read-word cpu #o10106))))
+    (let ((words (unpack-octets (read-octets path))))
+      (is (= (* 2 +block-words+) (length words)))
+      (is (= #o123456 (aref words +block-words+)))
+      (is (= 0 (aref words (1+ +block-words+))))
+      (is (= 1 (aref words 1))))))

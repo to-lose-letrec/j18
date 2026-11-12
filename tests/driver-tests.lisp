@@ -139,3 +139,101 @@ returns past the HALT, and the run ends at the unhandled trap. Without
           (is (= 1 status))
           (is (uiop:string-prefix-p "halted 5 at" text))
           (is (not (search "illegal" text))))))))
+
+;;; j18disk and the emulator's disk.
+
+(defun disk-words (path)
+  (unpack-octets (read-octets path)))
+
+(defun block-text (words block)
+  "Block BLOCK of WORDS as the characters LDB reads, two to a word."
+  (with-output-to-string (s)
+    (loop for i from (* block 2048) below (* (1+ block) 2048)
+          for word = (aref words i)
+          do (write-char (code-char (ldb (byte 9 9) word)) s)
+             (write-char (code-char (ldb (byte 9 0) word)) s))))
+
+(test j18disk-lays-a-boot-image-in-block-0-and-text-after-it
+  "The boot image's words open block 0, zero after them; each text file
+starts a block, two characters to a word, padded with spaces, and a file
+too long for one block is split where a line ends."
+  (uiop:with-temporary-file (:pathname boot :type "img" :element-type '(unsigned-byte 8))
+    (uiop:with-temporary-file (:pathname short :type "fs")
+      (uiop:with-temporary-file (:pathname long :type "fs")
+        (uiop:with-temporary-file (:pathname image :type "dsk")
+          (write-image (assemble-string (format nil "	.SIXBIT |BOOTBL|~%	HALT 1~%")) boot)
+          (with-open-file (out short :direction :output :if-exists :supersede)
+            (format out ": GREET .\" hi\" ;~%"))
+          (with-open-file (out long :direction :output :if-exists :supersede)
+            (dotimes (i 120) (format out "~39,'xD~%" i)))       ; 120 lines of 40, newline included
+          (let* ((stderr (make-string-output-stream))
+                 (status (let ((*standard-output* (make-broadcast-stream)) (*error-output* stderr))
+                           (j18/disk:main (list "-o" (namestring image) "--boot" (namestring boot)
+                                                (namestring short) (namestring long)))))
+                 (words (disk-words image)))
+            (is (= 0 status))
+            (is (string= "" (get-output-stream-string stderr)))
+            (is (= (* 4 2048) (length words)))                  ; boot, short, long split in two
+            (is (equal (append j18/disk:+bootbl+ (list (aref words 2)) '(0))
+                       (coerce (subseq words 0 4) 'list)))
+            (let ((text (block-text words 1)))
+              (is (uiop:string-prefix-p (format nil ": GREET .\" hi\" ;~%") text))
+              (is (every (lambda (c) (char= c #\Space)) (subseq text 18))))
+            (is (= 102 (count #\Newline (block-text words 2))))   ; 102 lines of 40 fill 4,080 of 4,096
+            (is (uiop:string-prefix-p (format nil "~39,'xD~%" 102) (block-text words 3)))
+            (is (= 18 (count #\Newline (block-text words 3))))))))))
+
+(test j18disk-warns-without-bootbl-and-refuses-a-line-longer-than-a-block
+  (uiop:with-temporary-file (:pathname boot :type "img" :element-type '(unsigned-byte 8))
+    (uiop:with-temporary-file (:pathname wide :type "fs")
+      (uiop:with-temporary-file (:pathname image :type "dsk")
+        (write-image (assemble-string (format nil "	HALT 1~%")) boot)
+        (let* ((stderr (make-string-output-stream))
+               (status (let ((*standard-output* (make-broadcast-stream)) (*error-output* stderr))
+                         (j18/disk:main (list "-o" (namestring image) "--boot" (namestring boot) "--blocks" "10")))))
+          (is (= 0 status))
+          (is (search "does not begin with BOOTBL" (get-output-stream-string stderr)))
+          (is (= (* 8 2048) (length (disk-words image)))))       ; --blocks is octal
+        (with-open-file (out wide :direction :output :if-exists :supersede)
+          (write-line (make-string 5000 :initial-element #\x) out))
+        (let ((status (let ((*standard-output* (make-broadcast-stream)) (*error-output* (make-broadcast-stream)))
+                        (j18/disk:main (list "-o" (namestring image) (namestring wide))))))
+          (is (= 2 status)))))))
+
+(defparameter +disk-read-source+
+  "	.ORG 100
+START:	MOVE R0,#1
+	MOVEM R0,@#10102	; DKBLK
+	MOVE R0,#1000
+	MOVEM R0,@#10104	; DKADDR
+	MOVE R0,#20
+	MOVEM R0,@#10105	; DKCNT
+	MOVE R0,#1
+	MOVEM R0,@#10101	; DKCMD: read
+WAIT:	SKIPL @#10100
+	 JRST WAIT
+	MOVE R1,#2000		; the buffer, as a byte address
+	MOVE R2,#15
+OUT:	LDB R0,(R1)+
+TX:	SKIPL @#10060
+	 JRST TX
+	MOVEM R0,@#10061
+	SOJG R2,OUT
+	HALT 0
+"
+  "Reads block 1 into 1000 by polling, then types its first 13 characters.")
+
+(test j18-with-disk-reads-a-block-from-the-image
+  (uiop:with-temporary-file (:pathname text :type "fs")
+    (uiop:with-temporary-file (:pathname image :type "dsk")
+      (uiop:with-temporary-file (:pathname program :type "img" :element-type '(unsigned-byte 8))
+        (with-open-file (out text :direction :output :if-exists :supersede)
+          (format out "Hello, block!~%"))
+        (quietly (j18/disk:main (list "-o" (namestring image) (namestring text))))
+        (let ((origin (write-image (assemble-string +disk-read-source+) program)))
+          (let* ((out (make-string-output-stream))
+                 (status (let ((*standard-output* out))
+                           (j18/run:main (list "--disk" (namestring image) "--origin" (format nil "~O" origin)
+                                               "--entry" "100" (namestring program))))))
+            (is (= 0 status))
+            (is (uiop:string-prefix-p "Hello, block!" (get-output-stream-string out)))))))))
