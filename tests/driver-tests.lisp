@@ -302,8 +302,25 @@ HALT with R2-R6 intact."
                 (is (holds cpu #o70000 block-1) "the earlier command, latency ~D" latency)))
             (is (eql 1 (call (machine 50 nil) 1 #o50000)))))))))
 
-;;; BLOCK under the Forth: the assembled ROM, a two-block image from
+;;; BLOCK and LOAD under the Forth: the assembled ROM, an image from
 ;;; j18disk, the disk slow to answer, and lines typed at the prompt.
+
+(defun forth-with-disk (rom disk)
+  "A machine running ROM past COLD with the image DISK, or an empty drive,
+and a function that types a line and returns what the Forth printed
+after the echo."
+  (let* ((output (make-string-output-stream))
+         (queue '())
+         (cpu (cpu-reset (make-instance 'j18-cpu))))
+    (make-uart cpu :output output :input (lambda () (pop queue)))
+    (make-disk cpu :path disk :latency 50)
+    (replace (memory cpu) (assembly-words rom) :start1 (assembly-origin rom))
+    (run cpu :budget 200000)
+    (get-output-stream-string output)
+    (lambda (line)
+      (setf queue (map 'list #'char-code (format nil "~A~C" line #\Return)))
+      (run cpu :budget 1000000)
+      (subseq (get-output-stream-string output) (1+ (length line))))))
 
 (test block-reads-into-rblk-caches-by-number-and-aborts-on-a-failed-read
   "1 BLOCK @ reads block 1's first word; a store into the buffer survives
@@ -323,30 +340,45 @@ next 1 BLOCK reads again; an empty drive gives 1. CACHE is not a word."
         (let ((rom (assemble-file (asdf:system-relative-pathname :j18 "rom/kernel.s")))
               (first-word (format nil "~O" (logior (ash (char-code #\:) 9) (char-code #\Space)))))
           (is (null (assembly-errors rom)))
-          (flet ((forth (disk)
-                   "A machine past COLD, and a function that types a line and
-returns what the Forth printed."
-                   (let* ((output (make-string-output-stream))
-                          (queue '())
-                          (cpu (cpu-reset (make-instance 'j18-cpu))))
-                     (make-uart cpu :output output :input (lambda () (pop queue)))
-                     (make-disk cpu :path disk :latency 50)
-                     (replace (memory cpu) (assembly-words rom) :start1 (assembly-origin rom))
-                     (run cpu :budget 200000)
-                     (get-output-stream-string output)
-                     (lambda (line)
-                       (setf queue (map 'list #'char-code (format nil "~A~C" line #\Return)))
-                       (run cpu :budget 1000000)
-                       (subseq (get-output-stream-string output) (1+ (length line)))))))
-            (let ((type-in (forth image)))
-              (is (search first-word (funcall type-in "1 BLOCK @ .")))
-              (is (search "ok" (funcall type-in "77 1 BLOCK !")))
-              (is (search "77 " (funcall type-in "1 BLOCK @ .")))          ; cached, not read
-              (is (search "( bloc" (funcall type-in "2 BLOCK 2 * 6 TYPE")))
-              (is (search first-word (funcall type-in "1 BLOCK @ .")))    ; read back
-              (is (search "BLOCK READ ERR: 2" (funcall type-in "11 22 4 BLOCK")))
-              (is (search "<0>" (funcall type-in ".S")))
-              (is (search first-word (funcall type-in "1 BLOCK @ .")))
-              (is (search "CACHE ?" (funcall type-in "CACHE")))
-              (is (search "3 " (funcall type-in "1 2 + ."))))
-            (is (search "BLOCK READ ERR: 1" (funcall (forth nil) "1 BLOCK")))))))))
+          (let ((type-in (forth-with-disk rom image)))
+            (is (search first-word (funcall type-in "1 BLOCK @ .")))
+            (is (search "ok" (funcall type-in "77 1 BLOCK !")))
+            (is (search "77 " (funcall type-in "1 BLOCK @ .")))          ; cached, not read
+            (is (search "( bloc" (funcall type-in "2 BLOCK 2 * 6 TYPE")))
+            (is (search first-word (funcall type-in "1 BLOCK @ .")))    ; read back
+            (is (search "BLOCK READ ERR: 2" (funcall type-in "11 22 4 BLOCK")))
+            (is (search "<0>" (funcall type-in ".S")))
+            (is (search first-word (funcall type-in "1 BLOCK @ .")))
+            (is (search "CACHE ?" (funcall type-in "CACHE")))
+            (is (search "3 " (funcall type-in "1 2 + ."))))
+          (is (search "BLOCK READ ERR: 1" (funcall (forth-with-disk rom nil) "1 BLOCK"))))))))
+
+(test load-interprets-a-block-nests-and-restores-the-terminal
+  "Block 1 prints 3, LOADs block 2, which prints 77, then prints 5: the
+5 shows the outer block read back after the inner one replaced the
+buffer. LOAD leaves the stack beneath u alone, the rest of a typed line
+runs after it, 0 LOAD is refused, and with no disk LOAD aborts with
+BLOCK READ ERR: 1 and the terminal still works."
+  (uiop:with-temporary-file (:pathname one :type "fs")
+    (uiop:with-temporary-file (:pathname two :type "fs")
+      (uiop:with-temporary-file (:pathname image :type "dsk")
+        (with-open-file (out one :direction :output :if-exists :supersede)
+          (format out "1 2 + .~%2 LOAD~%5 .~%"))
+        (with-open-file (out two :direction :output :if-exists :supersede)
+          (format out "77 .~%"))
+        (is (= 0 (quietly (j18/disk:main (list "-o" (namestring image) "--blocks" "4"
+                                                (namestring one) (namestring two))))))
+        (let ((rom (assemble-file (asdf:system-relative-pathname :j18 "rom/kernel.s"))))
+          (is (null (assembly-errors rom)))
+          (let ((type-in (forth-with-disk rom image)))
+            (is (search "77  ok" (funcall type-in "2 LOAD")))
+            (is (search "<0>" (funcall type-in ".S")))
+            (is (search "3 77 5  ok" (funcall type-in "1 LOAD")))
+            (is (search "<0>" (funcall type-in ".S")))
+            (is (search "3 77 5 <1> 7  ok" (funcall type-in "7 1 LOAD .S")))
+            (is (search "77 6  ok" (funcall type-in "DROP 2 LOAD 6 .")))
+            (is (search "CANNOT LOAD BLK #: 0" (funcall type-in "0 LOAD")))
+            (is (search "11  ok" (funcall type-in "4 5 + ."))))
+          (let ((type-in (forth-with-disk rom nil)))
+            (is (search "BLOCK READ ERR: 1" (funcall type-in "1 LOAD")))
+            (is (search "4  ok" (funcall type-in "2 2 + .")))))))))
