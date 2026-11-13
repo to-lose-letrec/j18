@@ -25,13 +25,13 @@ DKSIZE=10107
 ;
 ; The console table is the console, whoever owns it: RAM, so DDT or an
 ; OS repoints an entry by storing a new routine's address into it. Cold
-; start fills it from ICONS with the ROM's fixed entries, REMIT, RKEY
-; and RKEYQ at 110-114, never their routines' private labels, so an OS
-; restores the ROM console by storing those addresses back. Any routine
-; installed here keeps the ROM entry rule: arguments and result in R0
-; and R1 as listed, those two clobbered and nothing else,
-; entered by PUSHJ R6 through the entry, left by POPJ R6. The ROM's
-; UART itself, independent of this table, is REMIT at 110.
+; start fills it from ICONS with the ROM's fixed entries, REMIT, RKEY,
+; RKEYQ, and RBLOCK at 110-116, never their routines' private labels, so
+; an OS restores the ROM console by storing those addresses back. Any
+; routine installed here keeps the ROM entry rule: arguments and result
+; in R0 and R1 as listed, those two clobbered and nothing else, entered
+; by PUSHJ R6 through the entry, left by POPJ R6. The ROM's UART itself,
+; independent of this table, is REMIT at 110.
 CONTAB=30000
 CKEY=CONTAB+0	; PUSHJ R6,@CKEY	: Character in R0
 CKEYQ=CONTAB+1	; PUSHJ R6,@CKEYQ	: R0 = -1 if a character waits, else 0
@@ -81,7 +81,7 @@ RKEY:	JUMPA URXC
 RKEYQ:	JUMPA URXQ
 
 	.ORG 116
-RBLOCK:	JUMPA RBLK
+RBLOCK:	JUMPA ROMBLK
 
 ; Interrupt slots go through here until a driver, DDT,
 ; or an operating system says otherwise.
@@ -468,8 +468,8 @@ URXQ:	SETZ R0
 ; 	the result as it stands, since a command clears it and success
 ; 	leaves it 0. After an error the buffer's contents are undefined.
 
-RBLK:	SKIPL DKCSR
-	 JRST RBLK
+ROMBLK:	SKIPL DKCSR
+	 JRST ROMBLK
 	MOVEM R0,DKBLK
 	MOVEM R1,DKADDR
 	MOVE R0,#4000
