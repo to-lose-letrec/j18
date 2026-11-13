@@ -128,8 +128,10 @@ COLD:	MOVEA SCR1,ICONS	; The console table
 	MOVEA SCR1,-[RSTKL+DDTRL](RSP)
 	MOVEM SCR1,DDTRAM	; DDT's RAM area begins below all stacks
 	SPL 0
-	JUMPA QUIT
-	
+CLDFTH:	MOVEA IP,CLDTHD
+	NEXT
+CLDTHD:	XBOOT XQUIT
+
 
 RAMP=30100	; First free word after console table
 

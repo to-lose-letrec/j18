@@ -61,6 +61,14 @@ to a word as LDB reads them, split only where a line ends and padded with
 spaces, so LOAD has source to read. `--blocks`, octal, pads the image with
 empty blocks. The block map is printed in octal.
 
+At cold start the ROM reads block 0 into 30100. If it begins with BOOTBL,
+it asks "Enter to boot, (f) for Forth": Return enters it at 30102, and F
+or f goes to the Forth. Without a disk or a
+boot block it goes to the Forth with nothing printed. A boot block is
+assembled at `.ORG 30100` and begins with `.SIXBIT |BOOTBL|`; it is
+entered with a valid return stack in R6 and the console table working,
+so `PUSHJ R6,@CEMIT` and the rest are available to it.
+
 ## Running
 
     bin/j18 [-i] [--wait] [-s symbols] [--origin n] [--entry n] [--budget n]
