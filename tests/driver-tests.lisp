@@ -237,3 +237,67 @@ TX:	SKIPL @#10060
                                                "--entry" "100" (namestring program))))))
             (is (= 0 status))
             (is (uiop:string-prefix-p "Hello, block!" (get-output-stream-string out)))))))))
+
+;;; RBLOCK, the ROM's disk read, against an image from j18disk: the
+;;; assembled ROM, a caller in RAM that does PUSHJ R6,@#116 and halts,
+;;; and the disk holding READY clear for a while after each command, so
+;;; a read that forgets to wait fails here.
+
+(test rblock-reads-a-block-from-an-image-and-returns-dkerr
+  "Block 1 and block 2 land in the buffer word for word with R0 = 0 and
+R2-R6 as they were; a block past DKSIZE gives 2, a buffer past MEMTOP 7,
+an empty drive 1, and each error leaves the next read to succeed.
+Called with a command under way, RBLOCK waits it out, then reads."
+  (uiop:with-temporary-file (:pathname one :type "fs")
+    (uiop:with-temporary-file (:pathname two :type "fs")
+      (uiop:with-temporary-file (:pathname image :type "dsk")
+        (with-open-file (out one :direction :output :if-exists :supersede)
+          (format out ": HELLO .\" block one\" ;~%"))
+        (with-open-file (out two :direction :output :if-exists :supersede)
+          (format out "( block two ) 1 2 + .~%"))
+        (is (= 0 (quietly (j18/disk:main (list "-o" (namestring image) "--blocks" "12"
+                                                (namestring one) (namestring two))))))
+        (let* ((rom (assemble-file (asdf:system-relative-pathname :j18 "rom/kernel.s")))
+               (caller (assemble-string (format nil "	.ORG 40000~%	PUSHJ R6,@#116~%	HALT 0~%")))
+               (words (disk-words image))
+               (block-1 (subseq words 2048 4096))
+               (block-2 (subseq words 4096 6144)))
+          (is (null (assembly-errors rom)))
+          (labels ((machine (latency &optional (disk t))
+                     (let ((cpu (cpu-reset (make-instance 'j18-cpu))))
+                       (replace (memory cpu) (assembly-words rom) :start1 (assembly-origin rom))
+                       (replace (memory cpu) (assembly-words caller) :start1 #o40000)
+                       (make-disk cpu :path (and disk image) :latency latency)
+                       cpu))
+                   (call (cpu blk buffer)
+                     "R0 after RBLOCK, or :lost if it did not come back to the
+HALT with R2-R6 intact."
+                     (setf (reg cpu 0) blk (reg cpu 1) buffer
+                           (reg cpu 2) #o111111 (reg cpu 3) #o222222
+                           (reg cpu 4) #o333333 (reg cpu 5) #o444444 (reg cpu 6) #o41000
+                           (pc cpu) #o40000 (state cpu) :running)
+                     (run cpu :budget 100000)
+                     (if (and (eq (state cpu) :halted) (= 0 (halt-code cpu)) (= (pc cpu) #o40003)
+                              (equal (loop for r from 2 to 6 collect (reg cpu r))
+                                     '(#o111111 #o222222 #o333333 #o444444 #o41000)))
+                         (reg cpu 0)
+                         :lost))
+                   (holds (cpu at expected)
+                     (every #'= (subseq (memory cpu) at (+ at 2048)) expected)))
+            (dolist (latency '(50 0))
+              (let ((cpu (machine latency)))
+                (is (eql 0 (call cpu 1 #o50000)))
+                (is (holds cpu #o50000 block-1) "block 1 at latency ~D" latency)
+                (is (eql 0 (call cpu 2 #o50000)))
+                (is (holds cpu #o50000 block-2) "block 2 at latency ~D" latency)
+                (is (eql 2 (call cpu #o12 #o50000)))             ; DKSIZE is 12
+                (is (eql 0 (call cpu 1 #o50000)))                ; the error does not stick
+                (is (eql 7 (call cpu 1 #o777000)))               ; 777000 + 3777 is past MEMTOP
+                (is (eql 0 (call cpu 2 #o60000)))
+                ;; A command already under way: block 1 into 70000.
+                (io-write cpu #o10102 1) (io-write cpu #o10104 #o70000)
+                (io-write cpu #o10105 #o4000) (io-write cpu #o10101 1)
+                (is (eql 0 (call cpu 2 #o50000)))
+                (is (holds cpu #o50000 block-2) "its own block, called while busy, latency ~D" latency)
+                (is (holds cpu #o70000 block-1) "the earlier command, latency ~D" latency)))
+            (is (eql 1 (call (machine 50 nil) 1 #o50000)))))))))

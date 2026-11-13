@@ -82,11 +82,10 @@ CELL=RAMVARS+[I'CELL-INITS]
 ICONS:	RKEY
 	RKEYQ
 	REMIT
-	UBLOCK
+	RBLOCK
 	RESTOR
 ICONE:
 
-UBLOCK:	HALT 3	; No disk setup yet
 
 ; Why MOVEA, then MOVE #: both load an address, not what's stored
 ; there (plain MOVE would load the word). MOVEA stores a distance

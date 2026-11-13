@@ -12,6 +12,15 @@ URTAKE=10042	; Written: Consume
 UXCSR=10060	; Transmitter status: READY at 17
 UXBUF=10061	; Written: Send
 
+; ROM low-level disk routine setup
+DKCSR=10100
+DKCMD=10101
+DKBLK=10102
+DKADDR=10104
+DKCNT=10105
+DKERR=10106
+DKSIZE=10107
+
 ; The scratch page, at addresses the OS and DDT know
 ;
 ; The console table is the console, whoever owns it: RAM, so DDT or an
@@ -70,6 +79,9 @@ RKEY:	JUMPA URXC
 
 	.ORG 114
 RKEYQ:	JUMPA URXQ
+
+	.ORG 116
+RBLOCK:	JUMPA RBLK
 
 ; Interrupt slots go through here until a driver, DDT,
 ; or an operating system says otherwise.
@@ -411,4 +423,60 @@ URXC:	SKIPL URCSR
 URXQ:	SETZ R0
 	SKIPGE URCSR	; Char waiting
 	 SETO R0
+	POPJ RSP
+
+; RBLOCK: Read one disk block into memory.
+;
+; The fixed entry at 116, never repointed: the ROM's disk, whoever owns
+; it. CBLOCK is the console's block, whoever owns it; cold start loads
+; RBLOCK into it, so the two are one entry until an OS takes CBLOCK
+; over. Read only; writing a block is not a console entry.
+;
+; Args:
+; 	R0 = the block number.
+; 	R1 = the buffer's address. A whole block, 2048 words, lands at
+; 	R1 through R1+3777.
+; Stack:
+; 	R6 holds the stack pointer. Entered by PUSHJ RSP,RBLOCK, left by POPJ, net zero.
+;
+; Clobbers:
+; 	R0, R1, by the ROM entry rule.
+; Preserves:
+; 	All other registers.
+;
+; Reads:
+; 	DKCSR until READY, then DKERR.
+; Writes:
+; 	DKBLK, DKADDR, DKCNT (always 4000, a whole block), then 1 to
+; 	DKCMD. Never DKCSR. The three keep what was asked after the
+; 	transfer, so DDT shows it.
+;
+; Checks:
+; 	Nothing itself. The controller refuses a bad command and says why
+; 	in DKERR: no medium (1), block past DKSIZE (2), buffer past
+; 	MEMTOP (7). So there is no separate test of PRESENT.
+;
+; Blocks:
+; 	Until READY returns. Polls DKCSR; no timeout. A controller that
+; 	never sets READY hangs it, and the console key still gets out.
+; Interrupts:
+; 	Leaves the disk's enable and level alone, and PRI too. Not
+; 	reentrant: no interrupt handler may call it.
+;
+; Returns:
+; 	R0 = 0 if the block was read, else the DKERR code, 1-7. DKERR is
+; 	the result as it stands, since a command clears it and success
+; 	leaves it 0. After an error the buffer's contents are undefined.
+
+RBLK:	SKIPL DKCSR
+	 JRST RBLK
+	MOVEM R0,DKBLK
+	MOVEM R1,DKADDR
+	MOVE R0,#4000
+	MOVEM R0,DKCNT
+	MOVE R0,#1
+	MOVEM R0,DKCMD
+WAITRD:	SKIPL DKCSR
+	 JRST WAITRD
+	MOVE R0,DKERR
 	POPJ RSP
