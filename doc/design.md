@@ -461,9 +461,9 @@ Scratch page, 30000-30077
 Kernel RAM, from 30100
   030100  TIB, 80 characters                         30100-30147
   030150  WBUF                                       30150-30153
-  030154  RBLK, the block buffer           planned   30154-34153
-  034154  RAMVARS, the kernel's variables            34154-34164
-  034165  RAM dictionary, growing up to LIMIT
+  030154  RBLK, the block buffer                     30154-34153
+  034154  RAMVARS, the kernel's variables            34154-34166
+  034167  RAM dictionary, growing up to LIMIT
           (LIMIT is capped at 377777; above it, free)
 
 Top of memory, for MEMTOP = 777777
@@ -915,6 +915,7 @@ Not yet discussed: interrupts and traps, I/O, privilege modes.
 
 | Date | Decision |
 | --- | --- |
+| 2026-11-13 | BLOCK ( u -- a-addr ) as planned: RBLK, 2,048 words at 30154 after WBUF, moves RAMVARS and the dictionary up 2K words; CACHE, a RAM cell from INITS, −1 at cold start, names the block in the buffer and is not a Forth word. A u equal to CACHE returns RBLK without reading; otherwise PUSHJ RSP,@CBLOCK with u in SCR1 and RBLK in SCR2, and on 0 CACHE takes u. On failure CACHE becomes −1 and BLOCK aborts with BLOCK READ ERR and the DKERR code, which it prints by moving the code into TOS for `.`. Block 777777 on a disk of 2^18 blocks would look cached after cold start, accepted. Demonstrated against a j18disk image: a read, a cached read that keeps a store into the buffer, a second block replacing it, and error 2 past the end with a fresh read after it; error 1 with no disk. |
 | 2026-11-12 | RBLOCK's routine is ROMBLK, no longer RBLK, which goes back to naming BLOCK's buffer in the kernel's RAM as the BLOCK and LOAD plan has it. The CONTAB comment in lowcore.s lists RBLOCK with the fixed entries, now 110–116. |
 | 2026-11-12 | RBLOCK, the ROM's disk read: a fixed entry at 116 reaching RBLK in lowcore.s, and CBLOCK's entry in ICONS, replacing UBLOCK's HALT 3. It waits for READY, loads DKBLK, DKADDR and DKCNT (always 4000), writes 1 to DKCMD, waits for READY again and returns DKERR in R0, 0 meaning read. The controller does the checking, so RBLOCK tests neither PRESENT nor ERROR. The ROM's disk equates are the controller's block at 10100. Tested against a j18disk image at latencies 50 and 0: two blocks, the errors for a block past DKSIZE, a buffer past MEMTOP and an empty drive, a good read after each, and a call with a command under way; a ROM without the second wait fails the test. |
 | 2026-11-12 | The emulator has its disk, the controller at 10100 as settled, and a boot block has its signature. The device latches DKBLK, DKADDR and DKCNT when a command is written, a point the design had left open, and moves the words when READY returns; DMA is to memory, not through the I/O page. `bin/j18 --disk` gives it an image file, written through and write-protected when the host refuses writes; with no disk the drive is empty, PRESENT clear. `bin/j18disk` builds an image: an assembled boot image in block 0, text files from block 1, each starting a block, split at line ends and padded with spaces. Block 0 is bootable when words 0 and 1 hold BOOTBL in SIXBIT, code from word 2; its load address, entry registers and the prompt's timeout are open. |

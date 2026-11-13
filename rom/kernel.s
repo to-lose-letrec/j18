@@ -139,6 +139,9 @@ RAMP=RAMP+50	; TIB is 80 characters wide
 RWBUF=RAMP
 RAMP=RAMP+4	; WBUF is 4 cells
 
+RBLK=RAMP
+RAMP=RBLK+4000
+
 RAMVARS=RAMP
 
 ; Initial value block for variables that will need to be in RAM later
@@ -153,11 +156,13 @@ IDP:	RDICT*2	; DP also needs a byte address
 IS0:	0	; Data stack base
 ILIMIT:	0	; Upper limit for the dictionary
 IBLK:	0	; Disk block input tracking, 0 meaning "terminal input"
+ICACHE:	-1	; Holds the number of the current block in mem buffer
 INITE:
 
 RAMP=RAMVARS+[INITE-INITS]
 RDICT=RAMP			; Dictionary grows from here
 LIMIT=RAMVARS+[ILIMIT-INITS]	; Dictionary must stop here
+CACHE=RAMVARS+[ICACHE-INITS]
 
 DOCOL:	PUSH RSP,IP
 	MOVE IP,BODY
@@ -174,7 +179,6 @@ DOVAR:	PUSH DSP,TOS
 ; Any case of 'JSP DTHD,DODOES' is going here, and R1
 ; refers to the DOES> thread.
 DTHD=R1
-
 DODOES:	PUSH RSP,IP
 	MOVE IP,DTHD		; The DOES> thread, right after the parent's JSP
 	PUSH DSP,TOS
@@ -186,6 +190,30 @@ DODOES:	PUSH RSP,IP
 DDT:	PUSH DSP,TOS
 	TRAP 40
 	POP DSP,TOS
+	NEXT
+
+	CODE |BLOCK|,XBLOCK
+BLOCK:	MOVE SCR1,TOS
+	MOVE SCR2,#RBLK
+	CAMN SCR1,CACHE	; If u is the block already in the buffer
+	 JRST BLKPRE
+	PUSHJ RSP,@CBLOCK
+	JUMPE SCR1,BLKOK
+BLKERR:	MOVE TOS,SCR1
+	SETOM CACHE
+	MOVEA IP,BLKTHD
+	NEXT
+BLKTHD:	XPDOTQ
+	.ASCIC |BLOCK READ ERR: |
+	XDOT
+	XCR
+	XABORT
+
+BLKOK:	MOVEM TOS,CACHE
+	MOVE TOS,#RBLK
+	NEXT
+
+BLKPRE:	MOVE TOS,SCR2
 	NEXT
 
 	CODE |DUMP|,XDUMP
