@@ -306,9 +306,11 @@ HALT with R2-R6 intact."
 ;;; j18disk, the disk slow to answer, and lines typed at the prompt.
 
 (defun forth-with-disk (rom disk)
-  "A machine running ROM past COLD with the image DISK, or an empty drive,
-and a function that types a line and returns what the Forth printed
-after the echo."
+  "A machine running ROM past COLD with the image DISK, or an empty drive.
+Returns a function that types a line and returns what the Forth printed
+after the echo; a function that presses keys, no Return added, and
+returns everything printed, for input that is not echoed; and the
+machine."
   (let* ((output (make-string-output-stream))
          (queue '())
          (cpu (cpu-reset (make-instance 'j18-cpu))))
@@ -317,10 +319,14 @@ after the echo."
     (replace (memory cpu) (assembly-words rom) :start1 (assembly-origin rom))
     (run cpu :budget 200000)
     (get-output-stream-string output)
-    (lambda (line)
-      (setf queue (map 'list #'char-code (format nil "~A~C" line #\Return)))
-      (run cpu :budget 1000000)
-      (subseq (get-output-stream-string output) (1+ (length line))))))
+    (flet ((press (keys)
+             (setf queue (map 'list #'char-code keys))
+             (run cpu :budget 1000000)
+             (get-output-stream-string output)))
+      (values (lambda (line)
+                (subseq (press (format nil "~A~C" line #\Return)) (1+ (length line))))
+              #'press
+              cpu))))
 
 (test block-reads-into-rblk-caches-by-number-and-aborts-on-a-failed-read
   "1 BLOCK @ reads block 1's first word; a store into the buffer survives
@@ -382,3 +388,45 @@ BLOCK READ ERR: 1 and the terminal still works."
           (let ((type-in (forth-with-disk rom nil)))
             (is (search "BLOCK READ ERR: 1" (funcall type-in "1 LOAD")))
             (is (search "4  ok" (funcall type-in "2 2 + .")))))))))
+
+(test boot-prompts-on-bootbl-boots-on-return-and-keeps-quiet-otherwise
+  "With BOOTBL in block 0, BOOT prompts and echoes nothing: x and q are
+ignored, F or f returns to the Forth on a fresh line with the stack
+clean, and Return enters the block at 30102 with the data stack empty,
+here to its HALT 1. A disk without BOOTBL and an empty drive make BOOT
+silent, and BOOT returns to a word that calls it."
+  (uiop:with-temporary-file (:pathname boot :type "img" :element-type '(unsigned-byte 8))
+    (uiop:with-temporary-file (:pathname text :type "fs")
+      (uiop:with-temporary-file (:pathname bootable :type "dsk")
+        (uiop:with-temporary-file (:pathname plain :type "dsk")
+          (write-image (assemble-string (format nil "	.SIXBIT |BOOTBL|~%	HALT 1~%")) boot)
+          (with-open-file (out text :direction :output :if-exists :supersede)
+            (format out "77 .~%"))
+          (is (= 0 (quietly (j18/disk:main (list "-o" (namestring bootable) "--boot" (namestring boot))))))
+          (is (= 0 (quietly (j18/disk:main (list "-o" (namestring plain) (namestring text))))))
+          (let* ((rom (assemble-file (asdf:system-relative-pathname :j18 "rom/kernel.s")))
+                 (s0 (sym-value (lookup (assembly-symbols rom) "S0")))
+                 (prompt "Enter to boot, (f) for Forth: "))
+            (is (null (assembly-errors rom)))
+            (dolist (key '("F" "f"))
+              (multiple-value-bind (type-in press cpu) (forth-with-disk rom bootable)
+                (is (search prompt (funcall type-in "BOOT")))
+                (is (string= "" (funcall press "xq")))                  ; ignored, not echoed
+                (is (eq :running (state cpu)))
+                (let ((out (funcall press key)))
+                  (is (search "ok" out))
+                  (is (not (find-if (lambda (c) (find c "xqFf")) out)) "~S echoed in ~S" key out))
+                (is (search "<0>" (funcall type-in ".S")))
+                (is (search "5  ok" (funcall type-in "2 3 + .")))))
+            (multiple-value-bind (type-in press cpu) (forth-with-disk rom bootable)
+              (funcall type-in "BOOT")
+              (funcall press (string #\Return))
+              (is (eq :halted (state cpu)))
+              (is (= 1 (halt-code cpu)))
+              (is (= #o30103 (pc cpu)))                                  ; past the HALT at 30102
+              (is (= (aref (memory cpu) s0) (reg cpu 5)) "the data stack is not empty at entry"))
+            (dolist (disk (list plain nil))
+              (let ((type-in (forth-with-disk rom disk)))
+                (let ((out (funcall type-in "BOOT .S")))
+                  (is (uiop:string-prefix-p "<0>  ok" out) "~:[no disk~;a plain disk~]: ~S" disk out))
+                (is (search "<2> 5 6" (funcall type-in ": T 5 BOOT 6 ; T .S")))))))))))
