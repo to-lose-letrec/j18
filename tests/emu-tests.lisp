@@ -13,7 +13,7 @@
   "Exec mode. The instruction is at 1000 and PC has stepped past it to
 1001, where the extension word 5 sits; R2 = 2000 and memory 2000.. =
 100, 101, ...; 5 holds 300; 1007 (next PC + 5) holds 400; 400 holds 77."
-  (let ((cpu (cpu-reset (make-instance 'j18-cpu))))
+  (let ((cpu (cpu-reset (make-instance 'j18-cpu :rom nil))))
     (with-cpu (cpu)
       (setf pc #o1001
             (reg cpu 2) #o2000
@@ -156,7 +156,7 @@
 
 (defun fresh-cpu (&key (st (dpb 7 +st-pri+ 0)))
   "Exec mode at PRI 7 unless ST says otherwise, PC 1000, ISP 700, every level enabled."
-  (let ((cpu (cpu-reset (make-instance 'j18-cpu))))
+  (let ((cpu (cpu-reset (make-instance 'j18-cpu :rom nil))))
     (setf (pc cpu) #o1000 (st cpu) st (isp cpu) #o700 (pi-enable cpu) #xff)
     cpu))
 
@@ -1277,6 +1277,34 @@ takes the start of the block, and the registers stay as written."
     (is (= 0 (aref (memory cpu) #o53777)))
     (disk-command cpu 1 2 #o50000 1)                          ; block 2 untouched
     (is (= #o20000 (aref (memory cpu) #o50000)))))
+
+(test rom-banks-ignore-stores-and-ram-takes-them
+  "A MOVEM into either ROM bank leaves the loaded word and does not trap;
+the same store into RAM lands. A disk read across the top of the high bank
+drops the ROM words and delivers the rest without an error. With :rom nil
+the banks are RAM."
+  (let ((cpu (cpu-reset (make-instance 'j18-cpu)))
+        (asm (assemble-string (format nil "	.ORG 40000~%	MOVEM R0,@#7777~%	MOVEM R0,@#20000~%	MOVEM R0,@#30000~%	HALT 0~%"))))
+    (is (null (assembly-errors asm)))
+    (replace (memory cpu) (assembly-words asm) :start1 #o40000)
+    (setf (aref (memory cpu) #o7777) #o111
+          (aref (memory cpu) #o20000) #o222
+          (reg cpu 0) #o525252
+          (pc cpu) #o40000)
+    (is (eq :halted (run cpu :budget 100)))
+    (is (= 0 (halt-code cpu)))
+    (is (equal (list #o111 #o222 #o525252)
+               (list (aref (memory cpu) #o7777) (aref (memory cpu) #o20000) (aref (memory cpu) #o30000)))))
+  (let ((cpu (cpu-reset (make-instance 'j18-cpu))))
+    (make-disk cpu :octets (disk-medium 2))
+    (disk-command cpu 1 1 #o27776 4)                          ; 27776-27777 ROM, 30000-30001 RAM
+    (settle cpu)
+    (is (= 0 (ldb +csr-error+ (read-word cpu #o10100))))
+    (is (equal (list 0 0 #o10002 #o10003)
+               (coerce (subseq (memory cpu) #o27776 #o30002) 'list))))
+  (let ((cpu (cpu-reset (make-instance 'j18-cpu :rom nil))))
+    (write-word cpu #o100 #o525252)
+    (is (= #o525252 (read-word cpu #o100)))))
 
 (test disk-errors-say-why-and-the-next-command-clears-them
   (flet ((err (cpu) (list (ldb +csr-error+ (read-word cpu #o10100)) (read-word cpu #o10106))))

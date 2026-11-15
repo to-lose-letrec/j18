@@ -114,7 +114,11 @@ and DKERR."
 (defun disk-read (disk blk addr count)
   (let* ((start (* blk +block-octets+))
          (words (unpack-octets (subseq (disk-octets disk) start (+ start +block-octets+)))))
-    (replace (memory (device-cpu disk)) words :start1 addr :end2 count)
+    (loop with cpu = (device-cpu disk)
+          with memory = (memory cpu)
+          for i below count
+          for a = (+ addr i)
+          unless (rom-p cpu a) do (setf (aref memory a) (aref words i)))
     nil))
 
 (defun disk-write (disk blk addr count)

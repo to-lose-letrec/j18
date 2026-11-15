@@ -204,15 +204,15 @@ too long for one block is split where a line ends."
   "	.ORG 100
 START:	MOVE R0,#1
 	MOVEM R0,@#10102	; DKBLK
-	MOVE R0,#1000
-	MOVEM R0,@#10104	; DKADDR
+	MOVE R0,#40000
+	MOVEM R0,@#10104	; DKADDR, in RAM above the scratch page
 	MOVE R0,#20
 	MOVEM R0,@#10105	; DKCNT
 	MOVE R0,#1
 	MOVEM R0,@#10101	; DKCMD: read
 WAIT:	SKIPL @#10100
 	 JRST WAIT
-	MOVE R1,#2000		; the buffer, as a byte address
+	MOVE R1,#100000		; the buffer, as a byte address
 	MOVE R2,#15
 OUT:	LDB R0,(R1)+
 TX:	SKIPL @#10060

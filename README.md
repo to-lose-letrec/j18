@@ -81,7 +81,10 @@ image loads at the origin and starts at the entry from the `.sym` beside
 it, or from the options, octal. `--memory`
 sizes physical memory in words, `200000` for a 64K machine; a reference
 past the top traps as a nonexistent-memory fault, and APR word 6 holds the
-last address so a ROM can find the top without probing. `--disk` puts
+last address so a ROM can find the top without probing. A store into
+either ROM bank, 0–7777 or 20000–27777, by an instruction or by disk DMA,
+is ignored without a trap, as the hardware's is; only the loader writes
+there. `--disk` puts
 an image file in the disk controller at 10100, written through on every
 write and write-protected if the host won't let it be written; without
 it the drive is empty and PRESENT is clear. Whatever stops

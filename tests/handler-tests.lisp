@@ -26,7 +26,7 @@
 
 (defun carve-start (assembly)
   "A machine running the user loop, three instructions in."
-  (let ((cpu (cpu-reset (make-instance 'j18-cpu))))
+  (let ((cpu (cpu-reset (make-instance 'j18-cpu :rom nil))))
     (replace (memory cpu) (assembly-words assembly) :start1 (assembly-origin assembly))
     (setf (pc cpu) (carve-sym assembly "START") (state cpu) :running)
     (loop repeat 100 until (carve-user-p cpu) do (cycle cpu))

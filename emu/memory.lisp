@@ -80,6 +80,15 @@ rather than by probing, but a probe would work."
       (trap cpu :bounds address :nonexistent)
       physical))
 
+;;; The ROM, two banks either side of the I/O page. A store into it is
+;;; ignored, as a ROM with its write enable held off ignores one: no trap,
+;;; the word unchanged, so a program finds out by reading it back. Only the
+;;; loader writes it, standing in for whatever programs the ROM.
+(defun rom-p (cpu physical)
+  (and (rom cpu)
+       (or (<= 0 physical #o7777)
+           (<= #o20000 physical #o27777))))
+
 (defun read-word (cpu address &optional (access :read))
   (let ((physical (translate cpu address access)))
     (if (io-page-p physical)
@@ -88,9 +97,10 @@ rather than by probing, but a probe would work."
 
 (defun write-word (cpu address value)
   (let ((physical (translate cpu address :write)))
-    (if (io-page-p physical)
-        (io-write cpu physical (& value +word-mask+))
-        (setf (aref (memory cpu) (existing cpu address physical)) (& value +word-mask+)))))
+    (cond ((io-page-p physical)
+           (io-write cpu physical (& value +word-mask+)))
+          ((rom-p cpu physical))
+          (t (setf (aref (memory cpu) (existing cpu address physical)) (& value +word-mask+))))))
 
 (defun fetch (cpu)
   "The word at PC, with PC stepped past it. Instruction fetch is never

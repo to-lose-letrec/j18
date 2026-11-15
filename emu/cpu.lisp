@@ -48,6 +48,10 @@ raises the stack trap; any other entry beginning below it halts. 0 checks nothin
    (devices :accessor devices
             :initform (make-array 256 :initial-element nil)
             :type (simple-vector 256))
+   (rom :accessor rom :initarg :rom :initform t
+        :documentation "True when the ROM banks, 0-7777 and 20000-27777, ignore stores, as
+the hardware's do. Nil makes them RAM, for a test that puts a bare program
+and its data at low addresses.")
    ;; Bookkeeping.
    (icount :accessor icount :initform 0 :type (integer 0)
            :documentation "Instructions retired, for the clock, for tests and for single-step.")
