@@ -187,3 +187,49 @@ which still computes, and the interrupt stack is back where it was."
         (is (eq :running (state cpu)))
         (is (= 0 (ldb +st-pri+ (st cpu))))
         (is (= isp (isp cpu)))))))
+
+;;; Single step: ^N sets T in the saved ST and proceeds through RESUME;
+;;; the trace trap comes back through slot 66 to DDTENT, which clears T
+;;; in the save area and types the location at the saved PC, left open.
+
+(test step-runs-one-instruction-per-key-and-proceed-runs-untraced
+  "Entered from the Forth's DDT word, ^N stops on the NEXT after its POP,
+typed as an open location with no * prompt, and T is clear in the save
+area while DDT waits. A second ^N stops wherever that NEXT went, the
+location DDTSAV's PC names. $P then returns to the Forth untraced, the
+stack and the interrupt stack as they were."
+  (let* ((assembly (assemble-file (asdf:system-relative-pathname :j18 "rom/kernel.s")))
+         (table (assembly-symbols assembly))
+         (output (make-string-output-stream))
+         (queue '())
+         (cpu (cpu-reset (make-instance 'j18-cpu))))
+    (is (null (assembly-errors assembly)))
+    (make-uart cpu :output output :input (lambda () (pop queue)))
+    (replace (memory cpu) (assembly-words assembly) :start1 (assembly-origin assembly))
+    (flet ((type-in (text)
+             (setf queue (append queue (map 'list #'char-code text)))
+             (run cpu :budget 2000000)
+             (get-output-stream-string output))
+           (at (name) (sym-value (lookup table name))))
+      (let* ((step (string (code-char #o16)))
+             (pcm (+ (at "DDTSAV") 7))
+             (statm (+ (at "DDTSAV") #o10))
+             (stop (lambda (address)
+                     (format nil "~6,'0O/~C~6,'0O~C" address #\Tab (aref (memory cpu) address) #\Tab))))
+        (type-in "")
+        (let ((isp (isp cpu)))
+          (is (search "*" (type-in (format nil "1 2 3 DDT~C" #\Return))))
+          (let ((first (type-in step)))
+            (is (search (funcall stop (+ (at "DDT") 3)) first) "first step: ~S" first)
+            (is (not (search "*" first)))
+            (is (= (+ (at "DDT") 3) (aref (memory cpu) pcm)))
+            (is (= 0 (ldb +st-t+ (aref (memory cpu) statm)))))
+          (let ((second (type-in step)))
+            (is (/= (+ (at "DDT") 3) (aref (memory cpu) pcm)) "the NEXT went somewhere")
+            (is (search (funcall stop (aref (memory cpu) pcm)) second) "second step: ~S" second)
+            (is (= 0 (ldb +st-t+ (aref (memory cpu) statm)))))
+          (is (search "ok" (type-in (format nil "~CP" (code-char #o33)))))
+          (is (search "<3> 1 2 3" (type-in (format nil ".S~C" #\Return))))
+          (is (eq :running (state cpu)))
+          (is (= 0 (ldb +st-t+ (st cpu))))
+          (is (= isp (isp cpu))))))))

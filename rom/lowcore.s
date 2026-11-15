@@ -96,7 +96,7 @@ IVECS:	DDTENT	; 40: A DDT breakpoint
 	XILLEG	; 60
 	XPRIV	; 62
 	XBND	; 64
-	XTRC	; 66
+	DDTENT	; 66: Trace, for DDT's single step
 	XSTK	; 70
 IVECE:
 
@@ -104,7 +104,6 @@ DISMIS:	RTI	; No one has claimed this level: back to the interrupted code
 XILLEG:	HALT 60
 XPRIV:	HALT 62
 XBND:	HALT 64
-XTRC:	HALT 66
 XSTK:	HALT 70
 
 KEYENT:	MOVEM R0,KYTAKE

@@ -19,6 +19,9 @@ SYMF=BDNUMF+1	; Flag: Whether token began with a letter
 PARTF=SYMF+1	; Flag: Whether part of a human-readable instruction
 		;	has already been printed.
 
+PCM=DDTSAV+7	; The PC value, stored in memory
+STATM=DDTSAV+10	; ST, stored in memory.
+
 RBP=R5		; RAM Base Pointer
 P=R6		; Stack pointer, a little ITS homage
 
@@ -31,11 +34,17 @@ LBL:	MOVE R2,#CHR
 DDTENT:	PUSH ISP,{R0..R6}
 	MOVE R0,@#[PI+1]
 	MOVE R1,#DDTSAV
-	BLT R0,@#DDTSAV+10
+	BLT R0,@#STATM
 	MOVE RBP,@#DDTRAM
 	MOVEA P,DSTK(RBP)
-
 	PUSHJ P,DDTCRL
+
+	MOVE R0,@#STATM
+	TDZN R0,#10
+	 JRST WARM
+	MOVEM R0,@#STATM
+	MOVE R0,@#PCM
+	JRST STPOUT
 WARM:	MOVE R0,#"*"
 	PUSHJ P,DDTEMT
 	PUSHJ P,DDTRST
@@ -47,6 +56,8 @@ GETKEY:	MOVEA P,DSTK(RBP)
 	 JRST SLASH
 	CAIN R0,#"="
 	 JRST EQUALS
+	CAIN R0,#16	; ^N
+	 JRST SSTEP
 	CAIN R0,#15
 	 JRST DCR
 	CAIN R0,#12
@@ -80,7 +91,17 @@ ALTMOD:	MOVE R0,#"$"
 	 JRST WUT
 	MOVE R0,ORIG
 	PUSHJ P,DDTEMT
-	JRST RESTOR
+	MOVE R0,@#CRESUM
+	JUMPA (R0)
+
+; This is named a bit differently to avoid confusion.
+; While STEP1B and STEP1F move ahead by *words*,
+; SSTEP steps by one *instruction*.
+SSTEP:	MOVE R0,@#STATM
+	IOR R0,#10
+	MOVEM R0,@#STATM
+	MOVE R0,@#CRESUM
+	JUMPA (R0)
 
 STEP1B:	PUSHJ P,DDTEMT		; $[ behavior
 	PUSHJ P,DPOSIT
@@ -126,8 +147,9 @@ GOTO:	MOVE R0,ORIG		; $G behavior
 	MOVE R0,DNUM(RBP)
 	CAMLEU R0,@#MEMTOP
 	 JRST MTPERR
-	MOVEM R0,@#DDTSAV+7
-	JRST RESTOR
+	MOVEM R0,@#PCM
+	MOVE R0,@#CRESUM
+	JUMPA (R0)
 
 ALTLST:	MOVE R0,ORIG		; $Q behavior
 	PUSHJ P,DDTEMT
