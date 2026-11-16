@@ -372,16 +372,16 @@ DNOPR:	POPJ P
 OCTZE:	PUSH P,{R2,R3,R4}
 	MOVE R2,R0
 	MOVE R3,#6
-	SETZM R4	; The "must print" flag
+	SETZ R4		; The "must print" flag
 
 OCTLP:	ROT R2,#3
 	MOVE R0,R2
 	AND R0,#7
 
 	CAIN R3,#1	; "Must print" if it's the last number
-	 SETOM R4
+	 SETO R4
 	SKIPE R0	; Set the flag on any non-zero
-	 SETOM R4
+	 SETO R4
 	SKIPN R4	; Otherwise, leading zero, skip it
 	 JRST DECLP
 	ADD R0,#"0"

@@ -131,6 +131,9 @@ COLD:	MOVEA SCR1,ICONS	; The console table
 	BLT SCR1,(SCR3)
 
 	SPL 0
+; And here, we transition to threaded code so that BOOT can run ahead of QUIT.
+; This handles the initial boot prompt if booting is possible, falling back
+; on Forth if not.
 CLDFTH:	MOVEA IP,CLDTHD
 	NEXT
 CLDTHD:	XBOOT XQUIT
@@ -687,7 +690,7 @@ IRETN:	XDROP
 
 H=SCR1
 T=SCR2
-	CODE |FIND|,XFIND	; ( c-addr -- c-addr 0 | cfa 1 | cfa -1 )
+	CODE |FIND|,XFIND	; ( wbuf -- wbuf 0 | cfa 1 | cfa -1 )
 FIND:	MOVE H,LATST
 
 WALK:	MOVE T,(H)
