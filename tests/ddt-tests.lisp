@@ -257,3 +257,43 @@ table inside them."
         (is (= garbage (aref (memory cpu) (1- base))))
         (is (= garbage (aref (memory cpu) (+ base size))))
         (is (< (at "BPPRCF") size) "the table and its flags fit")))))
+
+;;; Breakpoint slots: addr$nB fills slot n's address, $B empties the
+;;; table. Neither proceeds; both come back to DDT's * prompt.
+
+(test breakpoint-slots-are-set-by-number-and-cleared-together
+  "Entered from the Forth's DDT word, 1000$1b and 7$8B fill BPADR's first
+and last slots and leave DDT at its prompt; $0B and $9B are refused with
+B ?. $B then zeroes the whole table, addresses, saved words and counts."
+  (let* ((assembly (assemble-file (asdf:system-relative-pathname :j18 "rom/kernel.s")))
+         (table (assembly-symbols assembly))
+         (output (make-string-output-stream))
+         (queue '())
+         (cpu (cpu-reset (make-instance 'j18-cpu))))
+    (is (null (assembly-errors assembly)))
+    (make-uart cpu :output output :input (lambda () (pop queue)))
+    (replace (memory cpu) (assembly-words assembly) :start1 (assembly-origin assembly))
+    (flet ((type-in (text)
+             (setf queue (append queue (map 'list #'char-code text)))
+             (run cpu :budget 2000000)
+             (get-output-stream-string output))
+           (at (name) (sym-value (lookup table name))))
+      (type-in "")
+      (is (search "*" (type-in (format nil "DDT~C" #\Return))))
+      (let* ((alt (code-char #o33))
+             (base (aref (memory cpu) (at "DDTRAM")))
+             (bpadr (+ base (at "BPADR")))
+             (end (+ base (at "BPCNT") 8)))
+        (let ((set (type-in (format nil "1000~C1b7~C8B" alt alt))))
+          (is (search "$1b" set) "echoed as typed: ~S" set)
+          (is (= 2 (count #\* set)) "back at the prompt twice: ~S" set)
+          (is (not (search "ok" set)) "the Forth did not resume: ~S" set))
+        (is (= #o1000 (aref (memory cpu) bpadr)))
+        (is (= 7 (aref (memory cpu) (+ bpadr 7))))
+        (is (every #'zerop (subseq (memory cpu) (1+ bpadr) (+ bpadr 7))))
+        (is (search " B ?" (type-in (format nil "~C0B" alt))))
+        (is (search " B ?" (type-in (format nil "~C9B" alt))))
+        (fill (memory cpu) #o525252 :start (+ bpadr 8) :end end)
+        (is (search "*" (type-in (format nil "~Cb" alt))))
+        (is (every #'zerop (subseq (memory cpu) bpadr end)))
+        (is (eq :running (state cpu)))))))
