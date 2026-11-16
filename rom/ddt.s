@@ -1,5 +1,8 @@
 	.ORG 20000
 
+; Size of DDT's RAM, at DDTRAM
+DDTRL=200
+
 DSTK=50		; DDT's stack depth
 DCNT=DSTK+1	; Characters in token - counts past six
 DNUM=DCNT+1	; Number accumulator, freezes after six
@@ -12,12 +15,25 @@ LSTVAL=LSTADD+1	; Last value printed
 TYPSP=LSTVAL+1	; TYPOUT's stack pointer
 INSLEN=TYPSP+1	; Instruction length, set in TYPOUT's routines
 
-OPENF=INSLEN+1	; Flag: Whether address is "open" for deposit
+; Note that the below breakpoint fields are parallel arrays,
+; totaling 3x8, one for each permitted breakpoint number
+BPADR=INSLEN+1	; Breakpoint address: 0 if empty
+BPINS=BPADR+10	; Original word the breakpoint replaces, saved
+		;   when the breakpoint is inserted, not when it is set
+BPCNT=BPINS+10	; 'Proceed' count
+		;   For n$P: Number of hits to pass through before
+		;   stopping; 0 to stop every time
+
+OPENF=BPCNT+10	; Flag: Whether address is "open" for deposit
 ARGF=OPENF+1	; Flag: Whether an argument was supplied
 BDNUMF=ARGF+1	; Flag: Whether a digit is outside radix
 SYMF=BDNUMF+1	; Flag: Whether token began with a letter
 PARTF=SYMF+1	; Flag: Whether part of a human-readable instruction
-		;	has already been printed.
+		;	has already been printed
+BPINSF=PARTF+1	; Flag: Whether breakpoint TRAPs currently exist in
+		;       memory
+BPPRCF=BPINSF+1	; Flag: Whether a step is a 'proceed' stepping off
+		;       a breakpoint
 
 PCM=DDTSAV+7	; The PC value, stored in memory
 STATM=DDTSAV+10	; ST, stored in memory.

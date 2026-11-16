@@ -21,9 +21,6 @@ ISTKL=100
 DSTKL=100
 RSTKL=100
 
-; DDTRAM's area
-DDTRL=200
-
 LINK=0
 .DEFINE HEADER  NAME,FLAGS=0
 	FLAGS+[.LENGTH NAME]
@@ -127,6 +124,12 @@ COLD:	MOVEA SCR1,ICONS	; The console table
 	MOVEA RSP,-DSTKL(DSP)	; Return stack starts below the data stack
 	MOVEA SCR1,-[RSTKL+DDTRL](RSP)
 	MOVEM SCR1,DDTRAM	; DDT's RAM area begins below all stacks
+; One final BLT is done here to zero DDT's RAM
+	SETZM (SCR1)
+	MOVEA SCR2,1(SCR1)
+	MOVEA SCR3,DDTRL-1(SCR1)
+	BLT SCR1,(SCR3)
+
 	SPL 0
 CLDFTH:	MOVEA IP,CLDTHD
 	NEXT

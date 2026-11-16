@@ -233,3 +233,27 @@ stack and the interrupt stack as they were."
           (is (eq :running (state cpu)))
           (is (= 0 (ldb +st-t+ (st cpu))))
           (is (= isp (isp cpu))))))))
+
+;;; DDT's RAM is zero when DDT is first entered: COLD clears the DDTRL
+;;; words at DDTRAM, where the breakpoint table and its flags live.
+
+(test cold-zeroes-ddts-ram-and-nothing-either-side
+  "With RAM full of garbage at reset, COLD leaves the DDTRL words at
+DDTRAM zero, the words on either side untouched, and DDT's breakpoint
+table inside them."
+  (let* ((assembly (assemble-file (asdf:system-relative-pathname :j18 "rom/kernel.s")))
+         (table (assembly-symbols assembly))
+         (cpu (cpu-reset (make-instance 'j18-cpu)))
+         (garbage #o525252))
+    (is (null (assembly-errors assembly)))
+    (flet ((at (name) (sym-value (lookup table name))))
+      (make-uart cpu :output (make-broadcast-stream) :input (lambda () nil))
+      (replace (memory cpu) (assembly-words assembly) :start1 (assembly-origin assembly))
+      (fill (memory cpu) garbage :start #o30100)
+      (run cpu :budget 300000)
+      (let ((base (aref (memory cpu) (at "DDTRAM")))
+            (size (at "DDTRL")))
+        (is (every #'zerop (subseq (memory cpu) base (+ base size))))
+        (is (= garbage (aref (memory cpu) (1- base))))
+        (is (= garbage (aref (memory cpu) (+ base size))))
+        (is (< (at "BPPRCF") size) "the table and its flags fit")))))
