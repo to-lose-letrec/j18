@@ -49,7 +49,7 @@ out; the next PROCEED executes DONE's HALT instead of stopping again."
       (declare (ignore detail))
       (is (eq :breakpoint reason))
       (is (= (j18/debug:address 'done) (j18/debug:r :pc)))
-      (is (string= (format nil "Hello, world!~%") (get-output-stream-string output))))
+      (is (string= (format nil "Hellorld!~%") (get-output-stream-string output))))
     (multiple-value-bind (reason detail) (quietly (j18/debug:proceed))
       (is (eq :halted reason))
       (is (= 0 detail)))))
@@ -72,7 +72,7 @@ halt code and the symbolic PC; status 0 for HALT 0."
                    (j18/run:main (list "rom/hello.img"))))
          (text (get-output-stream-string out)))
     (is (= 0 status))
-    (is (uiop:string-prefix-p (format nil "Hello, world!~%halted 0 at STR (000014)") text))))
+    (is (uiop:string-prefix-p (format nil "Hellorld!~%halted 0 at STR (000014)") text))))
 
 (defparameter +key-wake-source+
   "	.ORG 56

@@ -1217,7 +1217,7 @@ and the old ST in the frame; the handler's take and RTI resume after it."
         (is (= 0 origin))
         (is (= 20 (load-image cpu (read-octets path) :address origin)))
         (is (eq :halted (run cpu :budget 10000)))
-        (is (string= (format nil "Hello, world!~%") (get-output-stream-string output)))))
+        (is (string= (format nil "Hellorld!~%") (get-output-stream-string output)))))
     (let ((listing (with-output-to-string (s) (write-listing assembly s))))
       (is (search "000000  101270 000030" listing))
       (is (search "000013  010000" listing)))))
