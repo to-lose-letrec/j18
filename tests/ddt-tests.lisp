@@ -258,19 +258,23 @@ table inside them."
         (is (= garbage (aref (memory cpu) (+ base size))))
         (is (< (at "BPPRCF") size) "the table and its flags fit")))))
 
-;;; Breakpoint slots: addr$nB fills slot n's address, $B empties the
-;;; table. Neither proceeds; both come back to DDT's * prompt.
+;;; Breakpoint slots. A breakpoint is always in one of eight numbered
+;;; slots, BPADR's, and an address is never in two. addr$nB names the
+;;; slot; addr$B takes the highest free one, or keeps the slot that
+;;; already holds the address; 0$nB and $B alone empty. Every set clears
+;;; the slot's BPCNT. Nothing is planted: BPCHK's probe puts the word
+;;; back. None of these proceeds; each comes back to DDT's * prompt.
 
-(test breakpoint-slots-are-set-by-number-and-cleared-together
-  "Entered from the Forth's DDT word, 1000$1b and 7$8B fill BPADR's first
-and last slots and leave DDT at its prompt; $0B and $9B are refused with
-B ?. $B then zeroes the whole table, addresses, saved words and counts."
+(defun ddt-session (&key (memory-words +memory-words+))
+  "A machine running the ROM, cold-started, then in DDT through the
+Forth's DDT word. Returns the CPU, a function that types a string and
+returns what DDT printed, and a function from a symbol name to its value."
   (let* ((assembly (assemble-file (asdf:system-relative-pathname :j18 "rom/kernel.s")))
          (table (assembly-symbols assembly))
          (output (make-string-output-stream))
          (queue '())
-         (cpu (cpu-reset (make-instance 'j18-cpu))))
-    (is (null (assembly-errors assembly)))
+         (cpu (cpu-reset (make-instance 'j18-cpu :memory-words memory-words))))
+    (assert (null (assembly-errors assembly)))
     (make-uart cpu :output output :input (lambda () (pop queue)))
     (replace (memory cpu) (assembly-words assembly) :start1 (assembly-origin assembly))
     (flet ((type-in (text)
@@ -279,21 +283,91 @@ B ?. $B then zeroes the whole table, addresses, saved words and counts."
              (get-output-stream-string output))
            (at (name) (sym-value (lookup table name))))
       (type-in "")
-      (is (search "*" (type-in (format nil "DDT~C" #\Return))))
-      (let* ((alt (code-char #o33))
-             (base (aref (memory cpu) (at "DDTRAM")))
-             (bpadr (+ base (at "BPADR")))
-             (end (+ base (at "BPCNT") 8)))
-        (let ((set (type-in (format nil "1000~C1b7~C8B" alt alt))))
+      (type-in (format nil "DDT~C" #\Return))
+      (values cpu #'type-in #'at))))
+
+(defun alt (format &rest args)
+  "FORMAT with each $ standing for ESC, the key DDT echoes as $."
+  (substitute (code-char #o33) #\$ (apply #'format nil format args)))
+
+(test breakpoint-slots-are-set-by-number-and-cleared-together
+  "40000$1b and 40001$8B fill BPADR's first and last slots and leave DDT
+at its prompt, echoed as typed, and setting slot 1 again clears its
+count; a slot outside 1 to 8 is refused with
+B ?, and $1B with no address with ?. 0$8B empties slot 8 alone, and $B
+then zeroes the whole table, addresses, saved words and counts."
+  (multiple-value-bind (cpu type-in at) (ddt-session)
+    (let* ((base (aref (memory cpu) (funcall at "DDTRAM")))
+           (bpadr (+ base (funcall at "BPADR")))
+           (end (+ base (funcall at "BPCNT") 8)))
+      (flet ((slot (n) (aref (memory cpu) (+ bpadr n -1))))
+        (let ((set (funcall type-in (alt "40000$1b40001$8B"))))
           (is (search "$1b" set) "echoed as typed: ~S" set)
           (is (= 2 (count #\* set)) "back at the prompt twice: ~S" set)
           (is (not (search "ok" set)) "the Forth did not resume: ~S" set))
-        (is (= #o1000 (aref (memory cpu) bpadr)))
-        (is (= 7 (aref (memory cpu) (+ bpadr 7))))
-        (is (every #'zerop (subseq (memory cpu) (1+ bpadr) (+ bpadr 7))))
-        (is (search " B ?" (type-in (format nil "~C0B" alt))))
-        (is (search " B ?" (type-in (format nil "~C9B" alt))))
+        (is (= #o40000 (slot 1)))
+        (is (= #o40001 (slot 8)))
+        (is (every #'zerop (loop for n from 2 to 7 collect (slot n))))
+        (setf (aref (memory cpu) (+ base (funcall at "BPCNT"))) 5)
+        (funcall type-in (alt "40000$1B"))
+        (is (= 0 (aref (memory cpu) (+ base (funcall at "BPCNT")))) "setting slot 1 again clears its count")
+        (is (search " B ?" (funcall type-in (alt "40002$0B"))))
+        (is (search " B ?" (funcall type-in (alt "40002$9B"))))
+        (is (search "$1 ?" (funcall type-in (alt "$1B"))))
+        (funcall type-in (string #\Return))
+        (funcall type-in (alt "0$8B"))
+        (is (= 0 (slot 8)))
+        (is (= #o40000 (slot 1)))
         (fill (memory cpu) #o525252 :start (+ bpadr 8) :end end)
-        (is (search "*" (type-in (format nil "~Cb" alt))))
+        (is (search "*" (funcall type-in (alt "$b"))))
         (is (every #'zerop (subseq (memory cpu) bpadr end)))
         (is (eq :running (state cpu)))))))
+
+(test breakpoint-addresses-are-one-slot-each-and-every-set-clears-the-count
+  "addr$B fills slot 8, then 7, the highest free first; the same address
+again keeps its slot and clears the count deposited there; a ninth
+address finds the table full, B ?. addr$nB moves an address held in
+another slot, emptying that one. The words at the addresses are as they
+were: the probe write is undone."
+  (multiple-value-bind (cpu type-in at) (ddt-session)
+    (let* ((base (aref (memory cpu) (funcall at "DDTRAM")))
+           (bpadr (+ base (funcall at "BPADR")))
+           (bpcnt (+ base (funcall at "BPCNT"))))
+      (flet ((slot (n) (aref (memory cpu) (+ bpadr n -1)))
+             (count-of (n) (aref (memory cpu) (+ bpcnt n -1))))
+        (loop for a from #o40000 below #o40010 do (setf (aref (memory cpu) a) (+ a #o100000)))
+        (funcall type-in (alt "40000$B40001$B"))
+        (is (= #o40000 (slot 8)))
+        (is (= #o40001 (slot 7)))
+        (setf (aref (memory cpu) (+ bpcnt 7)) 5)
+        (funcall type-in (alt "40000$B"))
+        (is (= #o40000 (slot 8)) "kept its slot")
+        (is (= 0 (count-of 8)) "the count is cleared")
+        (is (= 1 (count #o40000 (subseq (memory cpu) bpadr (+ bpadr 8)))))
+        (funcall type-in (alt "40002$B40003$B40004$B40005$B40006$B40007$B"))
+        (is (equal '(#o40007 #o40006 #o40005 #o40004 #o40003 #o40002 #o40001 #o40000)
+                   (loop for n from 1 to 8 collect (slot n))))
+        (is (search " B ?" (funcall type-in (alt "40010$B"))))
+        (funcall type-in (alt "40000$1B"))
+        (is (= #o40000 (slot 1)) "moved into slot 1")
+        (is (= 0 (slot 8)) "and out of slot 8")
+        (is (= 1 (count #o40000 (subseq (memory cpu) bpadr (+ bpadr 8)))))
+        (is (loop for a from #o40000 below #o40010
+                  always (= (+ a #o100000) (aref (memory cpu) a)))
+            "no TRAP left behind")))))
+
+(test breakpoints-are-refused-where-they-cannot-be
+  "On a 64K machine: an address above MEMTOP is M ?; ROM in either bank
+is W ?, the probe not reading back; the I/O page and a word already
+TRAP 40 are B ?. No slot is filled by any of them."
+  (multiple-value-bind (cpu type-in at) (ddt-session :memory-words #o200000)
+    (let* ((base (aref (memory cpu) (funcall at "DDTRAM")))
+           (bpadr (+ base (funcall at "BPADR"))))
+      (setf (aref (memory cpu) #o40000) (funcall at "BPTRAP"))
+      (is (search " M ?" (funcall type-in (alt "200000$B"))))
+      (is (search " W ?" (funcall type-in (alt "1000$B"))))
+      (is (search " W ?" (funcall type-in (alt "20000$B"))))
+      (is (search " B ?" (funcall type-in (alt "12000$B"))))
+      (is (search " B ?" (funcall type-in (alt "40000$3B"))))
+      (is (every #'zerop (subseq (memory cpu) bpadr (+ bpadr 8))))
+      (is (eq :running (state cpu))))))
