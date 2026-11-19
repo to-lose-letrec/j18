@@ -2,6 +2,8 @@
 
 ; Size of DDT's RAM, at DDTRAM
 DDTRL=200
+; The value written when breakpoints are inserted
+BPTRAP=020040
 
 DSTK=50		; DDT's stack depth
 DCNT=DSTK+1	; Characters in token - counts past six
@@ -46,6 +48,13 @@ LBL:	MOVE R2,#CHR
 	JRST ERRTL
 .TERMIN
 
+; It is critical to never treat this as a single instruction
+; which can be skipped over, as the skip would land in the CAILE.
+.DEFINE INRNG  REG,LOWER,UPPER
+	CAIL REG,LOWER
+	 CAILE REG,UPPER
+	  SKIPA REG
+.TERMIN
 
 DDTENT:	PUSH ISP,{R0..R6}
 	MOVE R0,@#[PI+1]
@@ -81,10 +90,8 @@ GETKEY:	MOVEA P,DSTK(RBP)
 	 JRST DLF
 	CAIN R0,#"^"
 	 JRST DUPONE	; "Up one", but "Dupone" is classy
-	CAIL R0,#60
-	 CAILE R0,#71
-	  SKIPA R0
-	JRST DIGIT
+	INRNG R0,#60,#71
+	 JRST DIGIT
 	JRST GETKEY
 
 ORIG=R2
@@ -92,17 +99,15 @@ ALTMOD:	MOVE R0,#"$"
 	PUSHJ P,DDTEMT
 	PUSHJ P,DDTKEY
 	MOVE ORIG,R0
-	CAIL R0,#60
-	 CAILE R0,#71
-	  SKIPA R0
-	JRST BPNUM
+	INRNG R0,#60,#71
+	 JRST BPNUM
 	PUSHJ P,CAPITL
 	CAIN R0,#"["
 	 JRST STEP1B
 	CAIN R0,#"]"
 	 JRST STEP1F
 	CAIN R0,#"B"
-	 JRST BPCLR
+	 JRST ALTBP
 	CAIN R0,#"G"
 	 JRST GOTO
 	CAIN R0,#"Q"
@@ -113,6 +118,49 @@ ALTMOD:	MOVE R0,#"$"
 	PUSHJ P,DDTEMT
 	MOVE R0,@#CRESUM
 	JUMPA (R0)
+
+; Here is our handling for $B in two situations:
+; 1. Bare $B with no argument, jumping to BPCLR
+; 2. With an address argument, e.g. addr$B
+ALTBP:	MOVE R0,ORIG
+	PUSHJ P,DDTEMT
+	SKIPN ARGF(RBP)
+	 JRST BPCLR
+	PUSHJ P,BPCHK
+
+	PUSHJ P,DDTCRL
+	JRST WARM	
+
+BPACNT=R2
+BPACAN=R4	; R3 holds BPNUM's slot, so let's not
+BPFIND:	MOVE BPACNT,#7
+BPFLP:	MOVE BPACAN,BPACNT
+	ADD BPACAN,RBP
+	CAMN R1,BPADR(BPACAN)
+	 JRST BFOUND
+	SOJGE BPACNT,BPFLP
+	POPJ P
+BFOUND:	MOVE R0,BPACAN
+	AOS (P)
+	POPJ P
+
+; Note that while this subroutine does write a breakpoint
+; into memory, it does so only to determine that a breakpoint
+; *can* be written there and restores the original contents.
+BPTGT=R1
+BPCHK:	PUSHJ P,CHKNUM
+	MOVE BPTGT,DNUM(RBP)
+	CAMLEU BPTGT,@#MEMTOP
+	 JRST MTPERR
+	INRNG BPTGT,#10000,#17777	; This is the I/O page
+	 JRST BPNERR
+	MOVE ORIG,(BPTGT)
+	CAIN ORIG,#BPTRAP	; This is TRAP 40, which...
+	 JRST BPNERR		; ... we refuse as ambiguous
+	MOVE R0,#BPTRAP
+	PUSHJ P,WRTMEM
+	MOVEM ORIG,(BPTGT)
+	POPJ P
 
 BPNUM:	MOVE R3,R0		; Save the digit
 	PUSHJ P,DDTEMT
@@ -134,9 +182,7 @@ BPNUM:	MOVE R3,R0		; Save the digit
 	PUSHJ P,DDTCRL
 	JRST WARM
 
-BPCLR:	MOVE R0,ORIG
-	PUSHJ P,DDTEMT
-	MOVEA R0,BPADR(RBP)
+BPCLR:	MOVEA R0,BPADR(RBP)
 	SETZM (R0)
 	MOVEA R1,BPADR+1(RBP)
 	MOVEA R2,BPCNT+7(RBP)
@@ -355,10 +401,15 @@ DDTEMT:	MOVE R1,@#CEMIT
 	JUMPA (R1)
 
 
-CAPITL:	CAIL R0,#141
-	 CAILE R0,#172
-	  SKIPA R0
-	SUB R0,#40
+CAPITL:	INRNG R0,#141,#172
+	 SUB R0,#40
+	POPJ P
+
+WRTMEM:	MOVEM R0,(R1)
+	INRNG R1,#10000,#17777	; Skip read-back for the I/O page
+	 POPJ P
+	CAME R0,(R1)
+	 JRST WRTERR
 	POPJ P
 
 CHKNUM:	SKIPGE BDNUMF(RBP)
@@ -372,6 +423,7 @@ CHKNUM:	SKIPGE BDNUMF(RBP)
 	ERR LENERR,"L"
 	ERR MTPERR,"M"
 	ERR DGTERR,"N"
+	ERR WRTERR,"W"
 
 ERRTL:	MOVE R0,#" "
 	PUSHJ P,DDTEMT
