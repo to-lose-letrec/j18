@@ -371,3 +371,97 @@ TRAP 40 are B ?. No slot is filled by any of them."
       (is (search " B ?" (funcall type-in (alt "40000$3B"))))
       (is (every #'zerop (subseq (memory cpu) bpadr (+ bpadr 8))))
       (is (eq :running (state cpu))))))
+
+;;; Insertion and removal. A proceed ($P, $G) saves each set slot's word
+;;; in BPINS and stores the TRAP; every entry to DDT with BPINSF set puts
+;;; back each word that still reads TRAP 40 and clears the flag, so
+;;; memory is as the program left it whenever DDT has control. A step
+;;; (^N) does not insert. A colon word's code field is the breakpoint,
+;;; since the Forth's CODE words are ROM.
+
+(defun forth-define-foo (type-in)
+  "From DDT, back to the Forth, define FOO and return its code field
+address, which the Forth prints in octal; then back into DDT."
+  (funcall type-in (alt "$P"))
+  (funcall type-in (format nil ": FOO 7 ;~C" #\Return))
+  (let* ((text (funcall type-in (format nil "' FOO .~C" #\Return)))
+         (start (position-if #'digit-char-p text))
+         (cfa (parse-integer text :start start :junk-allowed t :radix 8)))
+    (funcall type-in (format nil "DDT~C" #\Return))
+    cfa))
+
+(test proceed-plants-the-traps-and-entry-takes-them-out
+  "A breakpoint on FOO's code field: after $P the word is TRAP 40, its
+original saved in BPINS and BPINSF set; running FOO enters DDT, and the
+code field is the original again, BPINSF clear, the slot still set and
+FOO not finished."
+  (multiple-value-bind (cpu type-in at) (ddt-session)
+    (let* ((base (aref (memory cpu) (funcall at "DDTRAM")))
+           (bpadr (+ base (funcall at "BPADR")))
+           (bpins (+ base (funcall at "BPINS")))
+           (bpinsf (+ base (funcall at "BPINSF")))
+           (cfa (forth-define-foo type-in))
+           (original (aref (memory cpu) cfa)))
+      (is (< #o30100 cfa (aref (memory cpu) (funcall at "DDTRAM"))) "FOO is in RAM: ~O" cfa)
+      (funcall type-in (alt "~O$B" cfa))
+      (is (= original (aref (memory cpu) cfa)) "setting plants nothing")
+      (is (search "ok" (funcall type-in (alt "$P"))))
+      (is (= (funcall at "BPTRAP") (aref (memory cpu) cfa)) "planted while the program runs")
+      (is (= original (aref (memory cpu) (+ bpins 7))))
+      (is (/= 0 (aref (memory cpu) bpinsf)))
+      (let ((hit (funcall type-in (format nil "1 FOO .S~C" #\Return))))
+        (is (search "*" hit) "FOO's TRAP entered DDT: ~S" hit)
+        (is (not (search "<2>" hit)) "FOO did not finish: ~S" hit))
+      (is (= original (aref (memory cpu) cfa)) "taken out on entry")
+      (is (= 0 (aref (memory cpu) bpinsf)))
+      (is (= cfa (aref (memory cpu) (+ bpadr 7))) "the slot is kept"))))
+
+(test a-failed-insert-takes-out-what-went-in-and-reports-w
+  "Slot 8 on FOO's code field and slot 1, put there behind BPCHK's back,
+on ROM: the proceed plants slot 8 first, slot 1 does not take, and the
+proceed is abandoned with W ?, slot 8's word put back, BPINSF clear and
+DDT still in control."
+  (multiple-value-bind (cpu type-in at) (ddt-session)
+    (let* ((base (aref (memory cpu) (funcall at "DDTRAM")))
+           (bpadr (+ base (funcall at "BPADR")))
+           (bpinsf (+ base (funcall at "BPINSF")))
+           (cfa (forth-define-foo type-in))
+           (original (aref (memory cpu) cfa)))
+      (funcall type-in (alt "~O$B" cfa))
+      (setf (aref (memory cpu) bpadr) #o1000)
+      (let ((text (funcall type-in (alt "$P"))))
+        (is (search " W ?" text) "~S" text)
+        (is (not (search "ok" text)) "the Forth did not resume: ~S" text))
+      (is (= original (aref (memory cpu) cfa)))
+      (is (= 0 (aref (memory cpu) bpinsf)))
+      (is (search "*" (funcall type-in (alt "$B"))) "still DDT's"))))
+
+(test entry-leaves-a-word-the-program-overwrote
+  "If the program stores over a planted TRAP, the next entry keeps the
+program's word, not the saved original."
+  (multiple-value-bind (cpu type-in at) (ddt-session)
+    (let* ((base (aref (memory cpu) (funcall at "DDTRAM")))
+           (bpinsf (+ base (funcall at "BPINSF")))
+           (cfa (forth-define-foo type-in)))
+      (funcall type-in (alt "~O$B" cfa))
+      (funcall type-in (alt "$P"))
+      (is (= (funcall at "BPTRAP") (aref (memory cpu) cfa)))
+      (setf (aref (memory cpu) cfa) #o123456)
+      (is (search "*" (funcall type-in (format nil "DDT~C" #\Return))))
+      (is (= #o123456 (aref (memory cpu) cfa)))
+      (is (= 0 (aref (memory cpu) bpinsf))))))
+
+(test a-step-does-not-insert
+  "With a slot set, ^N steps without planting: BPINS keeps the marker put
+there, which an insertion would have overwritten, and the code field is
+untouched."
+  (multiple-value-bind (cpu type-in at) (ddt-session)
+    (let* ((base (aref (memory cpu) (funcall at "DDTRAM")))
+           (bpins (+ base (funcall at "BPINS")))
+           (cfa (forth-define-foo type-in))
+           (original (aref (memory cpu) cfa)))
+      (funcall type-in (alt "~O$B" cfa))
+      (setf (aref (memory cpu) (+ bpins 7)) #o525252)
+      (funcall type-in (string (code-char #o16)))
+      (is (= #o525252 (aref (memory cpu) (+ bpins 7))))
+      (is (= original (aref (memory cpu) cfa))))))
