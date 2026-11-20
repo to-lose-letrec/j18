@@ -85,7 +85,7 @@ RBLOCK:	JUMPA ROMBLK
 
 ; Interrupt slots go through here until a driver, DDT,
 ; or an operating system says otherwise.
-IVECS:	DDTENT	; 40: A DDT breakpoint
+IVECS:	TRPENT	; 40: Entered from a TRAP, heedless of number
 	DISMIS	; 42: Levels, dismissed until something claims them
 	DISMIS	; 44
 	DISMIS	; 46
@@ -96,7 +96,7 @@ IVECS:	DDTENT	; 40: A DDT breakpoint
 	XILLEG	; 60
 	XPRIV	; 62
 	XBND	; 64
-	DDTENT	; 66: Trace, for DDT's single step
+	TRCENT	; 66: Trace, for DDT's single step
 	XSTK	; 70
 IVECE:
 
@@ -106,12 +106,18 @@ XPRIV:	HALT 62
 XBND:	HALT 64
 XSTK:	HALT 70
 
+; Regarding why KEYENT is here while other DDT entry stubs are over in ddt.s:
+;
+; KEYENT has to "know" a lot more about lowcore and kernel so that C-z works
+; from Forth or anywhere else we might want it.
+;
+; By contrast, TRCENT and TRPENT are only DDT's concern.
 KEYENT:	MOVEM R0,KYTAKE
-	PUSH ISP,{R0,R1}
+	PUSH ISP,{R0..R6}
 	MOVEA R0,ICONS
 	MOVE R1,#CONTAB
 	BLT R0,CONTAB+[ICONE-ICONS]-1
-	POP ISP,{R0,R1}
+	MOVE R3,#56
 	JUMPA DDTENT
 
 ; Primitive system calls begin here.

@@ -392,9 +392,9 @@ address, which the Forth prints in octal; then back into DDT."
 
 (test proceed-plants-the-traps-and-entry-takes-them-out
   "A breakpoint on FOO's code field: after $P the word is TRAP 40, its
-original saved in BPINS and BPINSF set; running FOO enters DDT, and the
-code field is the original again, BPINSF clear, the slot still set and
-FOO not finished."
+original saved in BPINS and BPINSF set; running FOO enters DDT at the
+hit, and the code field is the original again, BPINSF clear, the slot
+still set and FOO not finished."
   (multiple-value-bind (cpu type-in at) (ddt-session)
     (let* ((base (aref (memory cpu) (funcall at "DDTRAM")))
            (bpadr (+ base (funcall at "BPADR")))
@@ -410,7 +410,7 @@ FOO not finished."
       (is (= original (aref (memory cpu) (+ bpins 7))))
       (is (/= 0 (aref (memory cpu) bpinsf)))
       (let ((hit (funcall type-in (format nil "1 FOO .S~C" #\Return))))
-        (is (search "*" hit) "FOO's TRAP entered DDT: ~S" hit)
+        (is (search "$8B>>" hit) "FOO's TRAP entered DDT: ~S" hit)
         (is (not (search "<2>" hit)) "FOO did not finish: ~S" hit))
       (is (= original (aref (memory cpu) cfa)) "taken out on entry")
       (is (= 0 (aref (memory cpu) bpinsf)))
@@ -450,6 +450,74 @@ program's word, not the saved original."
       (is (search "*" (funcall type-in (format nil "DDT~C" #\Return))))
       (is (= #o123456 (aref (memory cpu) cfa)))
       (is (= 0 (aref (memory cpu) bpinsf))))))
+
+;;; A hit. Each entry stub leaves the cause in R3: TRPENT 40, KEYENT 56,
+;;; TRCENT 66. An entry by TRAP with breakpoints in, at an address one
+;;; past a slot's, is that slot's hit: DDT sets the saved PC back to the
+;;; breakpoint, prints $nB>> and types the location open, as a step does.
+;;; Any other TRAP, the Forth's DDT word, is the * prompt, and so is any
+;;; other cause, whatever the PC.
+
+(test a-hit-reports-its-slot-and-sets-the-pc-back
+  "FOO's code field in slot 3: running FOO prints $3B>> and the code
+field typed open with its original word, no * prompt, and the saved PC
+is the code field, not one past it."
+  (multiple-value-bind (cpu type-in at) (ddt-session)
+    (let* ((pcm (+ (funcall at "DDTSAV") 7))
+           (cfa (forth-define-foo type-in))
+           (original (aref (memory cpu) cfa)))
+      (funcall type-in (alt "~O$3B" cfa))
+      (funcall type-in (alt "$P"))
+      (let ((hit (funcall type-in (format nil "1 FOO .S~C" #\Return))))
+        (is (search (format nil "$3B>>~6,'0O/~C~6,'0O~C" cfa #\Tab original #\Tab) hit)
+            "the hit: ~S" hit)
+        (is (not (search "*" hit)) "no prompt: ~S" hit))
+      (is (= cfa (aref (memory cpu) pcm)))
+      (is (eq :running (state cpu))))))
+
+(defparameter +spin-source+ "	.ORG 40000
+	0		; The breakpoint's word, never run
+SPIN:	JRST SPIN
+"
+  "A word with a breakpoint on it and, just past it, a loop that never
+reaches it, so every console key press is taken with the PC one past
+the breakpoint.")
+
+(test a-key-press-one-past-a-breakpoint-is-not-a-hit
+  "A breakpoint on 40000 and the program spinning at 40001: the console
+key enters DDT with the saved PC one past the breakpoint and the TRAP
+in memory, which reads as a hit unless DDT knows the cause. It is the *
+prompt, the PC is left at 40001, and the TRAP is taken out."
+  (let* ((assembly (assemble-file (asdf:system-relative-pathname :j18 "rom/kernel.s")))
+         (spin (assemble-string +spin-source+))
+         (table (assembly-symbols assembly))
+         (output (make-string-output-stream))
+         (queue '())
+         (cpu (cpu-reset (make-instance 'j18-cpu)))
+         (key (make-console-key cpu)))
+    (is (null (assembly-errors assembly)))
+    (is (null (assembly-errors spin)))
+    (make-uart cpu :output output
+                   :input (key-filter (lambda () (pop queue)) key))
+    (replace (memory cpu) (assembly-words assembly) :start1 (assembly-origin assembly))
+    (replace (memory cpu) (assembly-words spin) :start1 (assembly-origin spin))
+    (flet ((type-in (text)
+             (setf queue (append queue (map 'list #'char-code text)))
+             (run cpu :budget 2000000)
+             (get-output-stream-string output))
+           (at (name) (sym-value (lookup table name))))
+      (type-in "")                                        ; COLD sets DDTRAM
+      (let ((pcm (+ (at "DDTSAV") 7))
+            (bpinsf (+ (aref (memory cpu) (at "DDTRAM")) (at "BPINSF"))))
+        (type-in (format nil "DDT~C" #\Return))
+        (type-in (alt "40000$B40001$G"))
+        (is (= (at "BPTRAP") (aref (memory cpu) #o40000)) "planted while it spins")
+        (let ((entry (type-in (string (code-char +key-code+)))))
+          (is (search "*" entry) "the prompt: ~S" entry)
+          (is (not (search ">>" entry)) "not a hit: ~S" entry))
+        (is (= #o40001 (aref (memory cpu) pcm)))
+        (is (= 0 (aref (memory cpu) #o40000)) "taken out")
+        (is (= 0 (aref (memory cpu) bpinsf)))))))
 
 (test a-step-does-not-insert
   "With a slot set, ^N steps without planting: BPINS keeps the marker put

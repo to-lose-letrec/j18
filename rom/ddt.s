@@ -58,16 +58,21 @@ LBL:	MOVE R2,#CHR
 	  SKIPA REG
 .TERMIN
 
-DDTENT:	PUSH ISP,{R0..R6}
-	MOVE R0,@#[PI+1]
+TRPENT:	PUSH ISP,{R0..R6}
+	MOVE R3,#40		; By convention, R3 holds the answer
+	JRST DDTENT		; ... to how we got here
+
+TRCENT:	PUSH ISP,{R0..R6}
+	MOVE R3,#66
+
+DDTENT:	MOVE R0,@#[PI+1]
 	MOVE R1,#DDTSAV
 	BLT R0,@#STATM
 	MOVE RBP,@#DDTRAM
 	MOVEA P,DSTK(RBP)
 	PUSHJ P,DDTCRL
 
-	MOVE R3,@#STATM		; Copy that will be used later
-	MOVE R0,R3
+	MOVE R0,@#STATM
 	TDZ R0,#10		; Clear the T bit
 	MOVEM R0,@#STATM
 
@@ -77,7 +82,20 @@ DDTENT:	PUSH ISP,{R0..R6}
 	SKIPE BFAILF(RBP)	; ... which might fail
 	 JRST WRTERR
 
-WARMQ:	TDNN R3,#10
+	CAIE R3,#40
+	 JRST WARMQ
+	MOVE R1,@#PCM
+	SOS R1
+	PUSHJ P,BPFIND		; BPFIND PC-1
+	 JRST WARMQ
+
+	MOVEM R1,@#PCM		; Store PC-1 back
+	MOVE R2,R0		; R0 contains IDX+RBP, the slot
+	PUSHJ P,HITPRT
+	MOVE R0,@#PCM
+	JRST STPOUT
+
+WARMQ:	CAIE R3,#66		; Are we tracing?
 	 JRST WARM
 	MOVE R0,@#PCM
 	JRST STPOUT
@@ -128,6 +146,20 @@ ALTMOD:	MOVE R0,#"$"
 	MOVE R0,ORIG
 	PUSHJ P,DDTEMT
 	JRST INSBP
+
+HITPRT:	MOVE R0,#"$"		; We're producing: $nB>>
+	PUSHJ P,DDTEMT
+	MOVE R0,R2
+	SUB R0,RBP		; Index = Slot - RBP
+	ADD R0,#"1"		; Make a printable "human" character out of it
+	PUSHJ P,DDTEMT
+	MOVE R0,#"B"
+	PUSHJ P,DDTEMT
+	MOVE R0,#">"
+	PUSHJ P,DDTEMT
+	MOVE R0,#">"
+	PUSHJ P,DDTEMT
+	POPJ P
 
 INSADR=R1
 INSCNT=R2
