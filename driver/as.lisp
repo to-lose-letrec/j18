@@ -14,7 +14,7 @@
   (:report (lambda (c s) (write-string (usage-message c) s))))
 
 (defparameter +usage+
-  "usage: j18as [-o image] [-l listing] [-s symbols] [--strict] [-q] source.s")
+  "usage: j18as [-o image] [-l listing] [-s symbols] [--strict] [-q] source.s ...")
 
 (defun sibling (path type)
   "PATH with its type replaced: hello.s -> hello.img."
@@ -36,10 +36,9 @@ defaulted from the source; a usage error for anything else."
                        ((string= arg "-q") (setf quiet t))
                        ((and (plusp (length arg)) (char= (char arg 0) #\-))
                         (error 'usage-error :message (format nil "unknown option ~A" arg)))
-                       (source (error 'usage-error :message "one source file at a time"))
-                       (t (setf source arg))))))
+                       (t (setf source (append source (list arg))))))))
     (unless source (error 'usage-error :message "no source file"))
-    (list :source source :image (or image (sibling source "img"))
+    (list :source source :image (or image (sibling (first source) "img"))
           :listing listing :symbols symbols :strict strict :quiet quiet)))
 
 (defun report (file error)
@@ -62,7 +61,7 @@ can spell, then every symbol with its value in octal."
     (format out ".ORIGIN ~6,'0O~%.ENTRY  ~6,'0O~%"
             (assembly-origin assembly) (assembly-entry assembly))
     (dolist (entry (sorted-symbols assembly))
-      (format out "~7A ~6,'0O~%" (sym-name entry) (sym-value entry)))))
+      (format out "~7A ~6,'0O~%" (plain-name (sym-name entry)) (sym-value entry)))))
 
 (defmacro with-listing-stream ((stream path) &body body)
   "PATH \"-\" is standard output."
@@ -73,7 +72,8 @@ can spell, then every symbol with its value in octal."
            (body ,stream)))))
 
 (defun assemble (&key source image listing symbols strict quiet)
-  (let ((assembly (assemble-file source :strict strict)))
+  (let ((assembly (assemble-files source :strict strict))
+        (source (first source)))
     (dolist (error (assembly-errors assembly))
       (report source error))
     (when listing

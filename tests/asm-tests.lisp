@@ -416,3 +416,51 @@ ISP stays legal in reg, where code 7 is the interrupt stack pointer."
           "MOVE R0,~A: ~S" operand errors)))
   (is (string= (one-word (format nil "        RTI~%")) (one-word (format nil "        POP ISP,{ST,PC}~%"))))
   (is (integerp (first (words-of (format nil "        PUSHJ ISP,0(R1)~%"))))))
+
+;;; Units and sections.
+
+(defun unit-assembly (&rest sources)
+  (assemble-sources (loop for source in sources
+                          for n from 1
+                          collect (cons source (format nil "unit~D.s" n)))))
+
+(test one-source-without-unit-directives-is-not-rearranged
+  "The token list goes to pass one as it came, the same object."
+  (let ((tokens (tokenize (format nil ".ORG 1000~%A: .WORD 5~%"))))
+    (is (eq tokens (j18/asm::arrange-units (list tokens))))))
+
+(test sections-are-laid-out-text-then-data-then-bss
+  (let ((assembly (assemble-string (format nil ".ORG 1000~%.DATA~%D: .WORD 2~%.BSS~%B: .BLKW 2~%.TEXT~%T: .WORD 1~%.DATA~%.WORD 3~%"))))
+    (is (null (assembly-errors assembly)))
+    (is (equalp #(1 2 3 0 0) (assembly-words assembly)))
+    (is (= #o1000 (sym-value (lookup (assembly-symbols assembly) "T"))))
+    (is (= #o1001 (sym-value (lookup (assembly-symbols assembly) "D"))))
+    (is (= #o1003 (sym-value (lookup (assembly-symbols assembly) "B"))))))
+
+(test a-name-is-private-to-its-unit-unless-it-is-globl
+  "Both units have a COUNT and an ADD, a label spelled like a mnemonic;
+each sees its own. SHARED is one symbol."
+  (let ((assembly (unit-assembly
+                   (format nil ".ORG 1000~%.GLOBL SHARED~%SHARED: .WORD COUNT~%COUNT: .WORD ADD~%ADD: ADD R0,R1~%")
+                   (format nil "COUNT: .WORD SHARED~%.WORD COUNT~%ADD: .WORD ADD~%"))))
+    (is (null (assembly-errors assembly)))
+    (is (equalp (vector #o1001 #o1002 (aref (assembly-words assembly) 2) #o1000 #o1003 #o1005)
+                (assembly-words assembly)))))
+
+(test a-unit-directive-in-one-source-changes-no-word
+  (is (equalp (assembly-words (assemble-string (format nil ".ORG 1000~%A: .WORD A~%")))
+              (assembly-words (assemble-string (format nil ".ORG 1000~%.GLOBL A~%.TEXT~%A: .WORD A~%"))))))
+
+(test a-global-defined-twice-and-a-private-name-defined-twice-are-errors-in-plain-names
+  (let ((twice (unit-assembly (format nil ".GLOBL G~%G: .WORD 1~%") (format nil ".GLOBL G~%G: .WORD 2~%")))
+        (private (unit-assembly (format nil "A: .WORD 1~%") (format nil "P: .WORD 1~%P: .WORD 2~%"))))
+    (is (search "G is already defined" (first (assembly-error-strings twice))))
+    (is (search "P is already defined" (first (assembly-error-strings private))))
+    (is (not (find (code-char 1) (first (assembly-error-strings private)))))))
+
+(test end-ends-its-own-unit-and-the-first-entry-stands
+  (let ((assembly (unit-assembly (format nil ".ORG 1000~%.WORD 1~%GO: .WORD 2~%.END GO~%.WORD 7~%")
+                                 (format nil ".WORD 3~%"))))
+    (is (null (assembly-errors assembly)))
+    (is (equalp #(1 2 3) (assembly-words assembly)))
+    (is (= #o1001 (assembly-entry assembly)))))

@@ -63,7 +63,12 @@
   (error 'semantic-error :line (if token (token-line token) 0)
                          :column (if token (token-column token) 0)
                          :file (and token (token-file token))
-                         :message (apply #'format nil message args)))
+                         :message (apply #'format nil message
+                                         (mapcar (lambda (arg)   ; a private name prints as written
+                                                   (if (stringp arg)
+                                                       (subseq arg 0 (or (position (code-char 1) arg) (length arg)))
+                                                       arg))
+                                                 args))))
 
 (defun position-token (parser)
   "The token to blame: the next one, or the last one at end of input."

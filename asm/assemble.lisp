@@ -448,9 +448,11 @@ consuming the newline."
   "Run BODY; an assembly error is recorded against STMT's line and BODY abandoned."
   `(handler-case (progn ,@body)
      (assembly-error (e)
-       (unless (plusp (error-line e))
-         (setf (slot-value e 'line) (stmt-line ,stmt)
-               (slot-value e 'file) (stmt-file ,stmt)))
+       (if (plusp (error-line e))
+           (unless (error-file e)                      ; pass two's tokens carry no file
+             (setf (slot-value e 'file) (stmt-file ,stmt)))
+           (setf (slot-value e 'line) (stmt-line ,stmt)
+                 (slot-value e 'file) (stmt-file ,stmt)))
        (note-error ,assembly e))))
 
 (defun pass-one (assembly tokens lines)
@@ -579,7 +581,7 @@ waiting on a forward reference, so equates are found by their = lines."
                                       when (eq (stmt-kind s) :assign)
                                         collect (fold (token-value (getf (stmt-data s) :name)))))
                         :test #'string= :from-end t))
-         (private (lambda (name) (find #\$ name)))
+         (private (lambda (name) (or (find #\$ name) (private-name-p name))))
          (label-entries (loop for entry being the hash-values of table
                               when (and (sym-token entry) (not (sym-assigned entry))
                                         (not (member (fold (sym-name entry)) equate-names :test #'string=))
@@ -630,6 +632,7 @@ waiting on a forward reference, so equates are found by their = lines."
   (dolist (entry (undefined-symbols (assembly-symbols assembly)))
     (note-error assembly (make-condition 'semantic-error
                                          :line (token-line (sym-first-reference entry))
+                                         :file (token-file (sym-first-reference entry))
                                          :column (token-column (sym-first-reference entry))
                                          :message (format nil "~A is undefined" (sym-name entry))))))
 
@@ -800,24 +803,27 @@ stray .ORG would overwrite a slot in silence."
   (unless (assembly-entry assembly)
     (setf (assembly-entry assembly) (assembly-origin assembly))))
 
-(defun assemble-string (source &key strict file)
-  "Assemble SOURCE; the result's errors list is empty on success."
+(defun assemble-sources (sources &key strict)
+  "Assemble SOURCES, a list of (text . file), as one image; each is a
+unit. The result's errors list is empty on success."
   (let* ((assembly (make-assembly :strict strict))
-         (lines (let ((table (make-hash-table :test 'equal)))
-                  (setf (gethash file table) (source-lines source))
-                  table))
+         (lines (make-hash-table :test 'equal))
          (predefined (loop for (name . value) in +predefined-symbols+
                            do (define-symbol (assembly-symbols assembly) name value
                                              (make-token :type :identifier :value name :line 0)
                                              :assigned t)))
-         (tokens (handler-case (tokenize (with-final-newline source) :file file)
-                   (error (e)
-                     (note-error assembly (make-condition 'syntax-error :line 0 :column 0
-                                                                        :message (princ-to-string e)))
-                     nil))))
+         (units (handler-case
+                    (loop for (source . file) in sources
+                          do (setf (gethash file lines) (source-lines source))
+                          collect (splice-includes assembly (tokenize (with-final-newline source) :file file)
+                                                   lines :file file))
+                  (error (e)
+                    (note-error assembly (make-condition 'syntax-error :line 0 :column 0
+                                                                       :message (princ-to-string e)))
+                    nil)))
+         (tokens (and units (arrange-units units))))
     (declare (ignore predefined))
     (when tokens
-      (setf tokens (splice-includes assembly tokens lines :file file))
       (setf (assembly-statements assembly) (pass-one assembly tokens lines))
       (when (assembly-symtab assembly) (size-symtab assembly))
       (pass-two assembly)
@@ -825,8 +831,19 @@ stray .ORG would overwrite a slot in silence."
     (setf (assembly-errors assembly) (nreverse (assembly-errors assembly)))
     assembly))
 
+(defun assemble-string (source &key strict file)
+  "Assemble SOURCE; the result's errors list is empty on success."
+  (assemble-sources (list (cons source file)) :strict strict))
+
 (defun assemble-file (path &key strict)
   (assemble-string (read-source path) :strict strict :file (namestring path)))
+
+(defun assemble-files (paths &key strict)
+  "Each of PATHS is a unit of one image."
+  (if (rest paths)
+      (assemble-sources (loop for path in paths collect (cons (read-source path) (namestring path)))
+                        :strict strict)
+      (assemble-file (first paths) :strict strict)))
 
 ;;; Output.
 

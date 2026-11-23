@@ -24,7 +24,7 @@ is a register machine with PDP blood.
 
 ## Assembling
 
-    bin/j18as [-o image] [-l listing] [-s symbols] [--strict] [-q] source.s
+    bin/j18as [-o image] [-l listing] [-s symbols] [--strict] [-q] source.s ...
 
 The image is the dense layout, headerless, from the assembly's origin; the
 symbol file is text, `.ORIGIN` and `.ENTRY` first, then every symbol with
@@ -34,6 +34,16 @@ splices a file's text in place, as C's `#include` does, with paths
 relative to the including file; an error inside it names that file and
 its own line. Inside a macro body `'` joins the text on either side into
 one name, so `I'CELL` with `CELL` passed as `TOIN` is `ITOIN`.
+
+Several sources make one image, each source a unit. A name a unit
+defines is private to it unless the unit says `.GLOBL name`; a name it
+uses and does not define is whichever unit's global that is. `.TEXT`,
+`.DATA` and `.BSS` name the section of the lines after them, and the
+image holds every unit's text, then every unit's data, then every unit's
+bss, units in the order given. `.END` ends its own unit. One source that
+uses none of the four directives assembles exactly as it always has, and
+none of them is ever required. This is how the C compiler's output is
+put together; the ROM does not use it.
 
 The total on the summary line is the image's length, gaps included. An
 assembly of more than one file or 4K block then lists the words each file
