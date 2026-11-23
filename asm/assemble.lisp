@@ -425,8 +425,14 @@ consuming the newline."
 ;;; The passes.
 
 (defun source-lines (source)
+  "SOURCE's lines, as a vector."
   (with-input-from-string (in source)
-    (loop for line = (read-line in nil) while line collect line)))
+    (coerce (loop for line = (read-line in nil) while line collect line) 'simple-vector)))
+
+(defun source-line (lines file number)
+  "Line NUMBER, from 1, of FILE in the table LINES, or nil."
+  (let ((text (gethash file lines)))
+    (and text (<= 1 number (length text)) (svref text (1- number)))))
 
 (defun environment (assembly address)
   "The expression environment at ADDRESS: symbols and the location counter."
@@ -466,7 +472,7 @@ and .BLKW may use them."
                                      :file (token-file first)
                                      :source (if (token-origin first)
                                                  (render-tokens (subseq (parser-tokens parser) (parser-index parser) end))
-                                                 (or (nth (1- (token-line first)) (gethash (token-file first) lines)) ""))
+                                                 (or (source-line lines (token-file first) (token-line first)) ""))
                                      :address address)))
                (with-line-errors (assembly stmt)
                  (cond
@@ -715,9 +721,9 @@ waiting on a forward reference, so equates are found by their = lines."
 (defun include-line-p (tokens i)
   "Do the tokens at I begin a line .INCLUDE ...? A line begins at the
 start or after a newline."
-  (and (eq (token-type (nth i tokens)) :identifier)
-       (string-equal (token-value (nth i tokens)) ".INCLUDE")
-       (or (zerop i) (eq (token-type (nth (1- i) tokens)) :newline))))
+  (and (eq (token-type (svref tokens i)) :identifier)
+       (string-equal (token-value (svref tokens i)) ".INCLUDE")
+       (or (zerop i) (eq (token-type (svref tokens (1- i))) :newline))))
 
 (defun splice-includes (assembly tokens lines &key file (depth 0))
   "TOKENS with every .INCLUDE line replaced by the named file's tokens,
@@ -725,14 +731,16 @@ recursively. LINES, a table from file name to its lines, gains each
 file read, for the listing. A file that cannot be read, an operand that
 is not a string, or nesting past the cap is an error at the directive
 and the line is dropped."
-  (loop with out = '()
+  (loop with tokens = (coerce tokens 'simple-vector)   ; indexed below; a list would make this quadratic
+        with count = (length tokens)
+        with out = '()
         with i = 0
-        while (< i (length tokens))
-        do (let ((token (nth i tokens)))
+        while (< i count)
+        do (let ((token (svref tokens i)))
              (if (not (include-line-p tokens i))
                  (progn (push token out) (incf i))
-                 (let* ((name (nth (1+ i) tokens))
-                        (end (or (position :newline tokens :key #'token-type :start i) (length tokens))))
+                 (let* ((name (and (< (1+ i) count) (svref tokens (1+ i))))
+                        (end (or (position :newline tokens :key #'token-type :start i) count)))
                    (handler-case
                        (cond ((or (null name) (not (eq (token-type name) :string)))
                               (signal-syntax-error token ".INCLUDE takes a quoted file name" "a string"))
