@@ -1,6 +1,7 @@
 ;;;; driver/disk.lisp -- j18disk: build a disk image in the dense layout,
-;;;; a boot image in block 0 and text files in the blocks after it, so the
-;;;; emulator's disk has something for BLOCK and LOAD to read.
+;;;; a boot image in block 0, then assembled images word for word, then text
+;;;; files, so the emulator's disk has something for BLOCK and LOAD to read
+;;;; and a boot block has something to load.
 
 (defpackage #:j18/disk
   (:use #:cl #:j18/isa)
@@ -15,7 +16,7 @@
   "BOOTBL in SIXBIT, the two words that make block 0 bootable.")
 
 (defparameter +usage+
-  "usage: j18disk -o image.dsk [--boot boot.img] [--blocks n] [file ...]")
+  "usage: j18disk -o image.dsk [--boot boot.img] [--image file.img ...] [--blocks n] [file ...]")
 
 (define-condition disk-error (error)
   ((message :initarg :message :reader disk-message))
@@ -67,7 +68,7 @@ block is an error, and so is a character a 9-bit byte cannot hold."
       (read-sequence octets in)
       octets)))
 
-(defun build (output boot size files)
+(defun build (output boot images size files)
   "Write the image; returns a list of (first last what) for the map."
   (let ((blocks (make-array 1 :adjustable t :fill-pointer 1 :initial-element nil))
         (map '()))
@@ -79,6 +80,15 @@ block is an error, and so is a character a 9-bit byte cannot hold."
           (format *error-output* "j18disk: ~A does not begin with BOOTBL; block 0 will not boot~%" boot))
         (setf (aref blocks 0) (replace (make-array +block-words+ :initial-element 0) words))
         (push (list 0 0 (format nil "~A, ~D words" boot (length words))) map)))
+    (dolist (image images)
+      (let ((words (unpack-octets (read-octets image)))
+            (first (fill-pointer blocks)))
+        (loop for start from 0 below (length words) by +block-words+
+              do (vector-push-extend
+                  (replace (make-array +block-words+ :initial-element 0) words :start2 start)
+                  blocks))
+        (when (< first (fill-pointer blocks))
+          (push (list first (1- (fill-pointer blocks)) (format nil "~A, ~D words" image (length words))) map))))
     (dolist (file files)
       (let ((first (fill-pointer blocks)))
         (dolist (block (text-blocks (uiop:read-file-string file :external-format :latin-1) file))
@@ -95,12 +105,13 @@ block is an error, and so is a character a 9-bit byte cannot hold."
     (values (nreverse map) (fill-pointer blocks))))
 
 (defun parse-arguments (args)
-  (let (output boot size files)
+  (let (output boot images size files)
     (loop while args
           do (let ((arg (pop args)))
                (flet ((value () (or (pop args) (fail "~A needs a value" arg))))
                  (cond ((string= arg "-o") (setf output (value)))
                        ((string= arg "--boot") (setf boot (value)))
+                       ((string= arg "--image") (push (value) images))
                        ((string= arg "--blocks")
                         (let ((text (value)))
                           (setf size (or (ignore-errors (parse-integer text :radix 8))
@@ -109,14 +120,14 @@ block is an error, and so is a character a 9-bit byte cannot hold."
                         (fail "unknown option ~A" arg))
                        (t (push arg files))))))
     (unless output (fail "no output; -o names the image"))
-    (list output boot size (nreverse files))))
+    (list output boot (nreverse images) size (nreverse files))))
 
 (defun main (args)
   "Build the image per ARGS and print the block map, numbers in octal;
 the exit status, 0, or 2 for a usage error or an unreadable file."
   (handler-case
-      (destructuring-bind (output boot size files) (parse-arguments args)
-        (multiple-value-bind (map count) (build output boot size files)
+      (destructuring-bind (output boot images size files) (parse-arguments args)
+        (multiple-value-bind (map count) (build output boot images size files)
           (loop for (first last what) in map
                 do (if (= first last)
                        (format t "block ~O  ~A~%" first what)

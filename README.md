@@ -62,11 +62,13 @@ fails while the file is stale.
 
 ## Disk images
 
-    bin/j18disk -o image.dsk [--boot boot.img] [--blocks n] [file ...]
+    bin/j18disk -o image.dsk [--boot boot.img] [--image file.img ...] [--blocks n] [file ...]
 
 builds a disk in the dense layout, 2,048 words to a block. `--boot` puts an
 assembled image in block 0, warning unless its first two words are BOOTBL
-in SIXBIT. Each text file then starts a fresh block from 1, two characters
+in SIXBIT. Each `--image` then starts a fresh block from 1 and is laid down
+word for word, the last block filled out with zeros, for a boot block to
+load. Each text file starts a fresh block after those, two characters
 to a word as LDB reads them, split only where a line ends and padded with
 spaces, so LOAD has source to read. `--blocks`, octal, pads the image with
 empty blocks. The block map is printed in octal.

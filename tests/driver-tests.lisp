@@ -200,6 +200,28 @@ too long for one block is split where a line ends."
                         (j18/disk:main (list "-o" (namestring image) (namestring wide))))))
           (is (= 2 status)))))))
 
+(test j18disk-lays-images-word-for-word-after-the-boot-block-and-before-text
+  (uiop:with-temporary-file (:pathname boot :type "img" :element-type '(unsigned-byte 8))
+    (uiop:with-temporary-file (:pathname kernel :type "img" :element-type '(unsigned-byte 8))
+      (uiop:with-temporary-file (:pathname text :type "fs")
+        (uiop:with-temporary-file (:pathname image :type "dsk")
+          (write-image (assemble-string (format nil "	.SIXBIT |BOOTBL|~%	HALT 1~%")) boot)
+          (write-image (assemble-string (format nil "	.WORD 7~%	.BLKW 4000~%	.WORD 5~%")) kernel)
+          (with-open-file (out text :direction :output :if-exists :supersede)
+            (format out "hi~%"))
+          (let* ((stdout (make-string-output-stream))
+                 (status (let ((*standard-output* stdout))
+                           (j18/disk:main (list "-o" (namestring image) "--boot" (namestring boot)
+                                                "--image" (namestring kernel) (namestring text)))))
+                 (words (disk-words image)))
+            (is (= 0 status))
+            (is (search "blocks 1-2" (get-output-stream-string stdout)))
+            (is (= (* 4 2048) (length words)))                  ; boot, two of image, text
+            (is (= 7 (aref words 2048)))
+            (is (= 5 (aref words (+ 2048 2049))))               ; the image's last word, in block 2
+            (is (every #'zerop (subseq words (+ 2048 2050) (* 3 2048))))
+            (is (uiop:string-prefix-p (format nil "hi~%") (block-text words 3)))))))))
+
 (defparameter +disk-read-source+
   "	.ORG 100
 START:	MOVE R0,#1
