@@ -123,10 +123,10 @@ and the entry must not fault, whatever mode or PXCT context it came from."
   "When non-nil, called with the CPU and the slot before every trap or
 interrupt entry. The emulator never sets it; the debugger binds it.")
 
-(defun enter (cpu slot &key level stack)
-  "The hardware's PUSH ISP, {ST, PC}, then clear U and T, set PRI to LEVEL
-for an interrupt, and fetch the slot. The ST pushed is the old one; the push
-happens in the new mode. Never faults: an entry that begins with ISP below
+(defun enter (cpu slot &key stack)
+  "The hardware's PUSH ISP, {ST, PC}, then clear U and T, set PRI to 7, and
+fetch the slot: nothing interrupts a handler until it lowers PRI itself or
+returns. The ST pushed is the old one; the push happens in the new mode. Never faults: an entry that begins with ISP below
 ISPLIM halts instead, unless it is the stack trap's own (STACK), which by
 construction begins there; so does an entry whose frame would land past the
 top of memory, which is where ISP's reset value of 0 points on a machine
@@ -142,7 +142,7 @@ the stack trap at once, on top of the frame that crossed."
     (let ((old-st st))
       (setf (ldb +st-u+ st) 0
             (ldb +st-t+ st) 0)
-      (when level (setf (ldb +st-pri+ st) level))
+      (setf (ldb +st-pri+ st) 7)
       (push-isp cpu old-st)
       (push-isp cpu pc)
       (setf pc slot))
@@ -150,11 +150,11 @@ the stack trap at once, on top of the frame that crossed."
     slot))
 
 (defun take-stack-trap (cpu)
-  "The stack trap, if ISP crossed ISPLIM since the last one: slot 70, PRI 7."
+  "The stack trap, if ISP crossed ISPLIM since the last one: slot 70."
   (with-cpu (cpu)
     (when stack-crossed
       (setf stack-crossed nil)
-      (enter cpu (trap-slot :stack) :level 7 :stack t))))
+      (enter cpu (trap-slot :stack) :stack t))))
 
 ;;; Interrupts, taken between instructions.
 
@@ -184,7 +184,7 @@ the level taken."
     (let ((level (pending-level cpu)))
       (when (and level (takes-level-p state level))
         (setf state :running)
-        (enter cpu (level-slot level) :level level)
+        (enter cpu (level-slot level))
         level))))
 
 ;;; The loop.

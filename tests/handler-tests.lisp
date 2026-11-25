@@ -5,7 +5,9 @@
 ;;;; tests/carve.s runs a user loop whose R6 is 50, a virtual address, so
 ;;;; a handler that pushes through it clobbers low core. Level 4 interrupts
 ;;;; it, and level 6 is raised at each instruction boundary of level 4's
-;;;; handler; each handler calls a recursive C-ABI function whose frames
+;;;; handler. Every entry is at PRI 7, so each handler lowers PRI to its
+;;;; own level to be nested upon, and does it at the worst place, before
+;;;; it has entered; each handler calls a recursive C-ABI function whose frames
 ;;;; check themselves. After a run nothing outside the process stack has
 ;;;; changed but the counts, and ISP, ISPLIM and the user's R6 are back.
 
@@ -125,11 +127,13 @@ string saying what broke."
 (test the-naive-u-bit-check-fails-in-the-window-before-r6-is-switched
   ;; The control. Level 6 arriving before level 4 has loaded the kernel R6
   ;; sees U clear, trusts R6 and pushes through the user's 50 as physical
-  ;; memory; anywhere later it works. If this stops failing, the sweep has
-  ;; stopped seeing the race.
+  ;; memory; anywhere later it works. The window is there only because the
+  ;; handler lowers PRI before it switches R6: a request raised during the
+  ;; save or the SPL waits for the SPL, so those boundaries fail as one.
+  ;; If this stops failing, the sweep has stopped seeing the race.
   (let* ((assembly (carve-build "NENTER" "NLEAVE"))
          (length (carve-handler-length assembly))
          (failures (carve-failures assembly (every-nth 1 (+ length 2)) '(nil))))
     (is (null (carve-trial assembly nil nil)) "level 4 alone")
-    (is (equal '(0 1 2 3 4 5) (mapcar #'first failures)))
+    (is (equal '(0 1 2 3 4 5 6) (mapcar #'first failures)))
     (is (every (lambda (f) (search "changed outside the stacks" (third f))) failures))))

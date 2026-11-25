@@ -108,9 +108,16 @@ IVECS:	TRPENT	; 40: Entered from a TRAP, heedless of number
 IVECE:
 
 DISMIS:	RTI	; No one has claimed this level: back to the interrupted code
-XILLEG:	HALT 60
-XPRIV:	HALT 62
-XBND:	HALT 64
+
+XILLEG:	SPL 6
+	HALT 60
+
+XPRIV:	SPL 6
+	HALT 62
+
+XBND:	SPL 6
+	HALT 64
+
 XSTK:	HALT 70
 
 ; Regarding why KEYENT is here while other DDT entry stubs are over in ddt.s:

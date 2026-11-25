@@ -3,6 +3,11 @@
 ; KLEAVE, the carve (doc/design.md, "Handlers that call ordinary code"),
 ; or NENTER and NLEAVE, the naive U-bit check the carve replaces, kept as
 ; the control that shows the sweep can see the race.
+;
+; An entry is at PRI 7. H4 and H6 lower PRI to their own levels as their
+; second instruction, before ENTER, so a higher level can arrive at every
+; boundary from there on: the carve must survive that placement, and the
+; naive check is safe only with the SPL after its switch of R6.
 
 PI=17740
 APR=17760
@@ -65,6 +70,7 @@ FCHK:	MOVE R2,-1(R5)
 	POP R6,{R2,R5,PC}
 
 H4:	PUSH ISP,{R0,R1,R2,R3,R4,R5,R6}
+	SPL 4
 	PUSHJ ISP,ENTER
 	MOVE R0,#D4
 	PUSHJ R6,F
@@ -75,6 +81,7 @@ H4:	PUSH ISP,{R0,R1,R2,R3,R4,R5,R6}
 	POP ISP,{R0,R1,R2,R3,R4,R5,R6,ST,PC}
 
 H6:	PUSH ISP,{R0,R1,R2,R3,R4,R5,R6}
+	SPL 6
 	PUSHJ ISP,ENTER
 	MOVE R0,#D6
 	PUSHJ R6,F

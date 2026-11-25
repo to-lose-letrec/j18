@@ -119,7 +119,7 @@ Settled 2026-10-26. POPJ is listed here beside PUSHJ as its mirror, though it is
 
 **01 HALT n.** 12-bit form; n is a halt code. Privileged: traps to 62 in user mode. In exec mode the processor stops fetching with PC at the next instruction and n displayed, on the panel or in the emulator's report, as the KA10 showed the address of a JRST 4. A halted processor still takes the level-7 console interrupt, which is how it resumes into the executive DDT; other levels stay pending. Under the emulator HALT sets a halted flag and the cycle loop returns to its caller with n, so the REPL can examine the machine and continue at PC. Flags: none.
 
-**02 TRAP n.** 12-bit form. Pushes ST, then the PC of the next instruction, to ISP; clears U and T; leaves PRI; jumps through slot 40. Legal in both modes: the system call in user mode, the kernel's own entry to DDT in exec mode. The handler reads n from the word at the saved PC minus one. Flags: none.
+**02 TRAP n.** 12-bit form. Pushes ST, then the PC of the next instruction, to ISP; clears U and T; sets PRI to 7, as every entry does (2026-11-25; it left PRI alone before); jumps through slot 40. Legal in both modes: the system call in user mode, the kernel's own entry to DDT in exec mode. The handler reads n from the word at the saved PC minus one. Flags: none.
 
 **03 JRST disp.** 12-bit form, signed: PC ← next + disp, reaching 2048 words back and 2047 forward from the next instruction. Always one word, which the skip-return idiom relies on. The assembler errors out of range rather than widening; JUMPA is the long form. Flags: none.
 

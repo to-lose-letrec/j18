@@ -163,7 +163,7 @@
 (test trap-entry-saves-the-pc-past-the-whole-instruction
   "A user-mode decode trap on a two-word instruction: ST then PC pushed,
 PC past both words though the extension was never fetched, U cleared,
-PRI kept, the slot fetched."
+PRI 7 as on every entry, the slot fetched."
   (let* ((old-st (dpb 1 +st-u+ (dpb 3 +st-pri+ 0)))
          (cpu (fresh-cpu :st old-st)))
     (setf (llim cpu) #o2000)
@@ -173,17 +173,21 @@ PRI kept, the slot fetched."
     (is (= #o676 (isp cpu)))
     (is (= #o1002 (aref (memory cpu) #o676)))
     (is (= old-st (aref (memory cpu) #o677)))
-    (is (= (dpb 3 +st-pri+ 0) (st cpu)))))
+    (is (= (dpb 7 +st-pri+ 0) (st cpu)))))
 
-(test interrupt-sets-pri-and-rti-restores-it
+(test interrupt-sets-pri-to-7-and-rti-restores-it
+  "Level 5 enters at PRI 7, not 5, so a level 7 request waits for the
+handler; RTI puts the interrupted PRI back."
   (let ((cpu (fresh-cpu :st (dpb 2 +st-pri+ 0))))
     (load-words cpu #o1000 +nop+ (halt 1))
     (load-words cpu (level-slot 5) +rti+)
     (setf (irq cpu) (ash 1 5))
     (cycle cpu)                                   ; NOP, then the interrupt
     (is (= (level-slot 5) (pc cpu)))
-    (is (= 5 (ldb +st-pri+ (st cpu))))
+    (is (= 7 (ldb +st-pri+ (st cpu))))
     (is (= #o1001 (aref (memory cpu) (isp cpu))))
+    (setf (irq cpu) (ash 1 7))
+    (is (null (pending-level cpu)))               ; nothing gets in before the handler lets it
     (setf (irq cpu) (ash 1 2))                    ; the handler cleared 5; 2 is at PRI
     (cycle cpu)                                   ; RTI
     (is (= #o1001 (pc cpu)))
