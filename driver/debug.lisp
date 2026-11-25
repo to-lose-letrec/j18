@@ -238,14 +238,16 @@ an unhandled trap; the budget; Ctrl-C. Returns the reason and a detail."
 ;;; Booting.
 
 (defun boot (image &key sym origin entry (input *standard-input*) (output *standard-output*)
-                         (divisor 0) (memory-words j18/isa:+memory-words+) disk (disk-latency 0) quiet)
+                         (divisor 0) (memory-words j18/isa:+memory-words+) disk (disk-latency 0)
+                         tick quiet)
   "A fresh machine in *M* with IMAGE loaded at ORIGIN and PC at ENTRY, both
 defaulting from the .sym file beside the image when there is one, a
 UART on INPUT and OUTPUT with DIVISOR cycles per character, 0 for no
 timing, the console key, pressed by a ^Z in INPUT, a disk controller with
 the image file DISK as its medium, or an empty drive, READY returning
-DISK-LATENCY instructions after a command, and MEMORY-WORDS of physical
-memory, the whole address space unless a smaller machine is wanted.
+DISK-LATENCY instructions after a command, a clock ticking on the host's
+time, or every TICK instructions, and MEMORY-WORDS of physical memory,
+the whole address space unless a smaller machine is wanted.
 Returns the machine."
   (let* ((sym-path (or sym (probe-file (make-pathname :type "sym" :defaults image))))
          (table (if sym-path (read-symbols sym-path) (make-hash-table :test 'equal)))
@@ -259,6 +261,7 @@ Returns the machine."
                                                     :output output))
             divisor))
     (j18/emu:make-disk cpu :path disk :latency disk-latency)
+    (j18/emu:make-clock cpu :interval tick)
     (let ((words (j18/emu:load-image cpu (read-octets image) :address origin)))
       (setf (j18/emu:pc cpu) entry
             *m* cpu)

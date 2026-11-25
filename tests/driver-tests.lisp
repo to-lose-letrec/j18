@@ -140,6 +140,51 @@ returns past the HALT, and the run ends at the unhandled trap. Without
           (is (uiop:string-prefix-p "halted 5 at" text))
           (is (not (search "illegal" text))))))))
 
+(defparameter +clock-wait-source+
+  "	.ORG 54
+	JRST CLKH		; level 6, the clock
+	.ORG 100
+START:	MOVE R0,#600
+	MOVEM R0,@#17741	; ISP
+	MOVE R0,#500
+	MOVEM R0,@#17742	; ISPLIM
+	MOVE R0,#100
+	MOVEM R0,@#17740	; PI: level 6 enabled
+	MOVE R0,#106
+	MOVEM R0,@#10120	; CKCSR: enabled, level 6
+	SPL 0
+	WAIT
+	HALT 0
+CLKH:	MOVEM R0,@#10121	; CKTAKE
+	POP ISP,{ST,PC}
+"
+  "Waits with the clock enabled; the clock's handler takes the tick and
+returns past the WAIT to HALT 0.")
+
+(test j18-with-tick-counts-the-clock-in-instructions
+  "--tick 100: the waiting machine has its tick at once and runs on to
+HALT 0, the same on every run. Without it, and without --wait, the clock
+is the host's and the run stops at the WAIT."
+  (uiop:with-temporary-file (:pathname image :type "img" :element-type '(unsigned-byte 8))
+    (let* ((assembly (assemble-string +clock-wait-source+))
+           (origin (progn (is (null (assembly-errors assembly)))
+                          (write-image assembly image))))
+      (flet ((run-it (args)
+               (let* ((out (make-string-output-stream))
+                      (status (let ((*standard-output* out)
+                                    (*standard-input* (make-string-input-stream "")))
+                                (j18/run:main (append args (list "--origin" (format nil "~O" origin)
+                                                                  "--entry" "100" (namestring image)))))))
+                 (values status (get-output-stream-string out)))))
+        (multiple-value-bind (status text) (run-it '("--tick" "100"))
+          (is (= 0 status))
+          (is (uiop:string-prefix-p "halted 0 at" text)))
+        (multiple-value-bind (status text) (run-it '())
+          (is (= 1 status))
+          (is (uiop:string-prefix-p "waiting at" text)))
+        (is (= 2 (let ((*error-output* (make-broadcast-stream)))
+                   (j18/run:main (list "--tick" "0" (namestring image))))))))))
+
 ;;; j18disk and the emulator's disk.
 
 (defun disk-words (path)

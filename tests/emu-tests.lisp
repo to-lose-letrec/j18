@@ -1197,6 +1197,81 @@ and the old ST in the frame; the handler's take and RTI resume after it."
     (setf (st cpu) (dpb 7 +st-pri+ 0))
     (is (null (pending-level cpu)))))
 
+;;; The clock.
+
+(defun clock-cpu (&key interval)
+  "A fresh cpu with the clock at block 5, on a host time the test moves:
+the second value sets it, in ticks. With INTERVAL the clock counts
+instructions instead."
+  (let* ((cpu (fresh-cpu))
+         (time 0)
+         (clock (make-clock cpu :interval interval :now (lambda () time))))
+    (values cpu
+            (lambda (ticks) (setf time (* ticks (/ internal-time-units-per-second +clock-hz+))))
+            clock)))
+
+(test clock-resets-at-level-6-disabled-and-quiet
+  (let ((cpu (clock-cpu)))
+    (is (= +clock-level+ (read-word cpu #o10120)))      ; CKCSR: level 6, not enabled, not READY
+    (is (= 0 (irq cpu)))))
+
+(test clock-ticks-on-host-time-and-a-tick-untaken-is-the-same-tick
+  "READY comes with the first sixtieth of a second and requests level 6
+only once enabled. Ten ticks later it is still one tick: the take drops
+it, and nothing more is owed until the host's time moves again."
+  (multiple-value-bind (cpu at) (clock-cpu)
+    (poll-devices cpu)
+    (is (= 0 (ldb +csr-ready+ (read-word cpu #o10120))))
+    (funcall at 1)
+    (poll-devices cpu)
+    (is (= 1 (ldb +csr-ready+ (read-word cpu #o10120))))
+    (is (= 0 (irq cpu)))                                ; ticked, but not enabled
+    (write-word cpu #o10120 (logior #o100 +clock-level+)) ; CKCSR: enabled
+    (is (= (ash 1 6) (irq cpu)))
+    (funcall at 10)
+    (poll-devices cpu)
+    (write-word cpu #o10121 0)                          ; CKTAKE
+    (is (= 0 (ldb +csr-ready+ (read-word cpu #o10120))))
+    (is (= 0 (irq cpu)))
+    (poll-devices cpu)
+    (is (= 0 (ldb +csr-ready+ (read-word cpu #o10120)))) ; no burst
+    (funcall at 11)
+    (poll-devices cpu)
+    (is (= 1 (ldb +csr-ready+ (read-word cpu #o10120))))))
+
+(test clock-with-an-interval-counts-instructions-and-ticks-at-once-for-a-wait
+  "Every 100 instructions, whatever the host's time says; a waiting
+processor executes nothing, so its tick comes at the next poll."
+  (multiple-value-bind (cpu at) (clock-cpu :interval 100)
+    (flet ((ready-at (count)
+             (setf (icount cpu) count)
+             (poll-devices cpu)
+             (prog1 (ldb +csr-ready+ (read-word cpu #o10120))
+               (write-word cpu #o10121 0))))
+      (funcall at 50)
+      (is (= 0 (ready-at 99)))
+      (is (= 1 (ready-at 100)))
+      (is (= 0 (ready-at 199)))
+      (is (= 1 (ready-at 200)))
+      (setf (state cpu) :waiting)
+      (is (= 1 (ready-at 201))))))
+
+(test clock-wakes-a-waiting-machine-into-slot-54
+  "A kernel waiting at PRI 0 with the clock enabled takes the tick through
+level 6; the handler's take and RTI resume after the WAIT."
+  (let ((cpu (clock-cpu :interval 1000)))
+    (setf (st cpu) 0 (isp cpu) #o600 (isplim cpu) #o500)
+    (write-word cpu #o10120 (logior #o100 +clock-level+)) ; CKCSR: enabled
+    (load-words cpu #o1000 (w #o71) (halt 7))           ; WAIT, then HALT 7
+    (load-words cpu (level-slot 6) (w #o07 0 3 7 4) #o2000)   ; JUMPA @#2000
+    (load-words cpu #o2000
+                (w #o11 0 3 7 0) #o10121                ; MOVEM R0, @#CKTAKE
+                +rti+)
+    (is (eq :halted (run cpu :budget 100)))
+    (is (= 7 (halt-code cpu)))
+    (is (= #o600 (isp cpu)))
+    (is (= 0 (irq cpu)))))
+
 ;;; The whole line: the source file assembled, written in the dense
 ;;; layout, read back, loaded at 0, run from reset, out of the UART.
 

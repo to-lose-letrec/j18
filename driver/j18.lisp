@@ -3,6 +3,7 @@
 ;;;; -i, boot and hand over to the REPL with j18/debug in scope instead.
 ;;;; With --wait, which bin/j18 passes at a terminal, a halt is reported and
 ;;;; the machine kept up for the console key, and a WAIT is slept through.
+;;;; With --tick the clock counts instructions and not the host's time.
 
 (defpackage #:j18/run
   (:use #:cl #:j18/debug)
@@ -15,13 +16,13 @@
   (:report (lambda (c s) (write-string (usage-message c) s))))
 
 (defparameter +usage+
-  "usage: j18 [-i] [--wait] [-s symbols] [--origin n] [--entry n] [--budget n] [--divisor n] [--memory words] [--disk image.dsk] image.img")
+  "usage: j18 [-i] [--wait] [-s symbols] [--origin n] [--entry n] [--budget n] [--divisor n] [--tick n] [--memory words] [--disk image.dsk] image.img")
 
 (defun parse-arguments (args)
-  "A plist :image :sym :origin :entry :budget :divisor :memory :interactive
-:wait :disk; numbers are octal, as addresses are everywhere else; --memory is a
+  "A plist :image :sym :origin :entry :budget :divisor :tick :memory
+:interactive :wait :disk; numbers are octal, as addresses are everywhere else; --memory is a
 size in words, 200000 for a 64K machine."
-  (let (image sym origin entry budget divisor memory interactive wait disk)
+  (let (image sym origin entry budget divisor tick memory interactive wait disk)
     (loop while args
           do (let ((arg (pop args)))
                (flet ((value ()
@@ -37,6 +38,10 @@ size in words, 200000 for a 64K machine."
                        ((string= arg "--entry") (setf entry (number (value))))
                        ((string= arg "--budget") (setf budget (number (value))))
                        ((string= arg "--divisor") (setf divisor (number (value))))
+                       ((string= arg "--tick")
+                        (setf tick (number (value)))
+                        (unless (plusp tick)
+                          (error 'usage-error :message "--tick is at least 1 instruction")))
                        ((string= arg "--memory") (setf memory (number (value))))
                        ((string= arg "--disk") (setf disk (value)))
                        ((and (plusp (length arg)) (char= (char arg 0) #\-))
@@ -45,8 +50,8 @@ size in words, 200000 for a 64K machine."
                        (t (setf image arg))))))
     (unless image (error 'usage-error :message "no image"))
     (list :image image :sym sym :origin origin :entry entry
-          :budget budget :divisor divisor :memory memory :interactive interactive :wait wait
-          :disk disk)))
+          :budget budget :divisor divisor :tick tick :memory memory
+          :interactive interactive :wait wait :disk disk)))
 
 (defun report (reason detail)
   "The stop line, the registers, and the next few instructions."
@@ -59,16 +64,18 @@ size in words, 200000 for a 64K machine."
 
 (defun wake ()
   "Poll the devices until an interrupt wakes the machine: t, or nil on
-Ctrl-C. Halted, only level 7 wakes it, which is the console key."
+Ctrl-C. Halted, only level 7 wakes it, which is the console key. The
+sleep between polls ends early for the clock's next tick."
   (handler-case
-      (loop (j18/emu:poll-devices *m*)
-            (j18/emu:take-interrupt *m*)
-            (when (eq (j18/emu:state *m*) :running) (return t))
-            (sleep 1/100))
+      (loop with clock = (aref (j18/emu:devices *m*) j18/emu:+clock-block+)
+            do (j18/emu:poll-devices *m*)
+               (j18/emu:take-interrupt *m*)
+               (when (eq (j18/emu:state *m*) :running) (return t))
+               (sleep (min 1/100 (or (j18/emu:clock-due-in clock) 1/100))))
     #+sbcl (sb-sys:interactive-interrupt () nil)))
 
-(defun run (&key image sym origin entry budget divisor memory interactive wait disk)
-  (boot image :sym sym :origin origin :entry entry :divisor (or divisor 0) :disk disk
+(defun run (&key image sym origin entry budget divisor tick memory interactive wait disk)
+  (boot image :sym sym :origin origin :entry entry :divisor (or divisor 0) :disk disk :tick tick
         :memory-words (or memory j18/isa:+memory-words+)
         :quiet (not interactive))
   (if interactive

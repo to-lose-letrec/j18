@@ -29,4 +29,6 @@
            #:console-key #:make-console-key #:press-key #:key-filter
            #:+key-level+ #:+key-block+ #:+key-code+
            #:disk #:make-disk #:disk-octets #:disk-path #:disk-read-only #:disk-latency #:disk-size
-           #:+disk-block+ #:+disk-level+ #:+disk-present+ #:+block-words+ #:+block-octets+ #:+disk-errors+))
+           #:+disk-block+ #:+disk-level+ #:+disk-present+ #:+block-words+ #:+block-octets+ #:+disk-errors+
+           #:clock #:make-clock #:clock-interval #:clock-due-in
+           #:+clock-block+ #:+clock-level+ #:+clock-hz+ #:+clock-glance+))
