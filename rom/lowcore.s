@@ -21,6 +21,10 @@ DKCNT=10105
 DKERR=10106
 DKSIZE=10107
 
+; Clock device setup
+CKCSR=10120
+CKTAKE=10121
+
 ; The scratch page, at addresses the OS and DDT know
 ;
 ; The console table is the console, whoever owns it: RAM, so DDT or an
@@ -82,6 +86,9 @@ RKEYQ:	JUMPA URXQ
 
 	.ORG 116
 RBLOCK:	JUMPA ROMBLK
+
+	.ORG 120
+RCLK:	JUMPA RTICKS
 
 ; Interrupt slots go through here until a driver, DDT,
 ; or an operating system says otherwise.
@@ -484,4 +491,49 @@ ROMBLK:	SKIPL DKCSR
 WAITRD:	SKIPL DKCSR
 	 JRST WAITRD
 	MOVE R0,DKERR
+	POPJ RSP
+
+; RCLK: Wait for the clock's next tick.
+;
+; The fixed entry at 120, never repointed: the ROM's clock, polled. It
+; has no entry in the console table, the clock being no part of the
+; console. A tick is a sixtieth of a second, so sixty calls are a
+; second. READY may have stood since some earlier tick, and then the
+; call returns at once: a caller timing an interval calls once to
+; discard that tick and counts from the next. Ticks that pass between
+; calls are one tick, so this waits and does not tell the time.
+;
+; Args:
+; 	None.
+; Stack:
+; 	R6 holds the stack pointer. Entered by PUSHJ RSP,RCLK, left by POPJ, net zero.
+;
+; Clobbers:
+; 	R0, R1, by the ROM entry rule. RTICKS changes neither today,
+; 	but a caller may not count on that.
+; Preserves:
+; 	All other registers.
+;
+; Reads:
+; 	CKCSR until READY.
+; Writes:
+; 	CKTAKE, which takes the tick. What is stored is whatever R0
+; 	holds; the clock acts on the write and ignores the value.
+;
+; Blocks:
+; 	Until a tick, a sixtieth of a second at most. Polls CKCSR; no
+; 	timeout. A machine with no clock reads CKCSR as zero and hangs
+; 	it, and the console key still gets out.
+; Interrupts:
+; 	Wants the clock's enable clear, as reset and cold start leave
+; 	it, and leaves it alone: READY needs no enable. Called while a
+; 	handler owns level 6, the two race for each tick, and the handler
+; 	wins as long as PRI is below 6, so this may never return.
+;
+; Returns:
+; 	Nothing. R0 is not a result.
+
+RTICKS:	SKIPL CKCSR
+	 JRST RTICKS
+	MOVEM R0,CKTAKE
 	POPJ RSP
