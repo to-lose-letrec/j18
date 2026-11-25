@@ -262,6 +262,70 @@ PC-relative operand measures from its own next word."
     (cycle cpu)
     (is (= #o62 (pc cpu)))))
 
+(defun movea-under (aux r1 &key (xct-aux nil))
+  "MOVEA R0, (R1) at 2000, executed from 1000 by XCT with AUX, or by an
+XCT with XCT-AUX of an XCT with AUX; the low segment is 100 words at 20000
+and the high one, protected, 40 words at 30000. Returns the processor."
+  (let ((cpu (fresh-cpu)))
+    (setf (lbase cpu) #o20000 (llim cpu) #o100
+          (hbase cpu) #o30000 (hlim cpu) #o40 (hprot cpu) t
+          (reg cpu 1) r1)
+    (if xct-aux
+        (progn (load-words cpu #o1000 (w #o70 0 3 7 xct-aux) #o1004)
+               (load-words cpu #o1004 (w #o70 0 3 7 aux) #o2000))
+        (load-words cpu #o1000 (w #o70 0 3 7 aux) #o2000))
+    (load-words cpu #o2000 (w #o10 0 1 1 5))
+    (cycle cpu)
+    cpu))
+
+(test movea-under-pxct-is-the-physical-address
+  "The KL10's MAP: the address formed is relocated and checked as a write
+of it would be if the write bit is on, as a read otherwise; without PXCT,
+MOVEA is as it was."
+  (is (= #o20050 (reg (movea-under 1 #o50) 0)) "low segment")
+  (is (= #o20050 (reg (movea-under 2 #o50) 0)) "the write bit alone")
+  (is (= #o20050 (reg (movea-under 3 #o50) 0)) "both bits")
+  (is (= #o20077 (reg (movea-under 1 #o77) 0)) "the last word inside the limit")
+  (is (= #o1002 (pc (movea-under 1 #o50))) "continues after the PXCT")
+  (let ((cpu (movea-under 1 #o100)))                  ; the first word outside
+    (is (= #o64 (pc cpu)))
+    (is (= 0 (reg cpu 0)))
+    (is (eq :read (fault-kind cpu)))
+    (is (= #o100 (fault-addr cpu))))
+  (let ((cpu (movea-under 2 #o100)))
+    (is (= #o64 (pc cpu)))
+    (is (eq :write (fault-kind cpu))))
+  ;; The protected high segment: a read maps, a write is refused.
+  (is (= #o30007 (reg (movea-under 1 #o400007) 0)))
+  (is (= #o64 (pc (movea-under 1 #o400040))) "past the high limit")
+  (dolist (aux '(2 3))
+    (let ((cpu (movea-under aux #o400007)))
+      (is (= #o64 (pc cpu)))
+      (is (= 0 (reg cpu 0)))
+      (is (eq :protected (fault-kind cpu)))))
+  (is (= #o50 (reg (movea-under 0 #o50) 0)) "plain XCT")
+  (is (= #o100 (reg (movea-under 0 #o100) 0)) "and it checks nothing")
+  (is (= #o20050 (reg (movea-under 0 #o50 :xct-aux 1) 0)) "the bit of an outer PXCT")
+  (is (eq :protected (fault-kind (movea-under 1 #o400007 :xct-aux 2))) "the bits of both")
+  (let ((cpu (fresh-cpu)))                            ; no segment at all
+    (setf (reg cpu 1) #o50)
+    (load-words cpu #o1000 (w #o70 0 3 7 1) #o2000)
+    (load-words cpu #o2000 (w #o10 0 1 1 5))
+    (cycle cpu)
+    (is (= #o64 (pc cpu))))
+  (let ((cpu (fresh-cpu)))                            ; a base that carries out of 18 bits
+    (setf (lbase cpu) #o777770 (llim cpu) #o100 (reg cpu 1) #o50)
+    (load-words cpu #o1000 (w #o70 0 3 7 1) #o2000)
+    (load-words cpu #o2000 (w #o10 0 1 1 5))
+    (cycle cpu)
+    (is (= #o64 (pc cpu))))
+  (let ((cpu (fresh-cpu :st (dpb 1 +st-u+ 0))))       ; user mode: the virtual address
+    (setf (lbase cpu) #o1000 (llim cpu) #o100 (reg cpu 1) #o50 (pc cpu) 0)
+    (load-words cpu #o1000 (w #o10 0 1 1 5))
+    (cycle cpu)
+    (is (= #o50 (reg cpu 0)))
+    (is (= 1 (pc cpu)))))
+
 (test push-and-pop-lay-the-frame-out-by-register-number
   (let ((cpu (fresh-cpu)))
     (setf (reg cpu 0) 10 (reg cpu 1) 11 (reg cpu 6) #o3000)

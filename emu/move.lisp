@@ -19,8 +19,13 @@
         (aux (ldb +aux-field+ word)))
     (if (= aux 5)
         ;; MOVEA wants an address, exactly as a jump does: mode 0 and
-        ;; immediate trap for having none.
-        (setf (reg cpu n) (target cpu word))
+        ;; immediate trap for having none. Under PXCT it is the KL10's
+        ;; MAP: the physical address, checked as a write if the write bit
+        ;; is on and as a read otherwise.
+        (let ((address (target cpu word)))
+          (setf (reg cpu n) (cond (*pxct-writes* (translate cpu address :write))
+                                  (*pxct-reads*  (translate cpu address :read))
+                                  (t address))))
         (let* ((operand (evaluate-operand cpu word :word))
                (op (operand-value operand)))
           (setf (reg cpu n)
