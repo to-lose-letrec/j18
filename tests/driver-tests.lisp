@@ -396,6 +396,92 @@ HALT with R2-R6 intact."
                 (is (holds cpu #o70000 block-1) "the earlier command, latency ~D" latency)))
             (is (eql 1 (call (machine 50 nil) 1 #o50000)))))))))
 
+;;; RICOPY, the ROM's copy of a run of words off the disk: the assembled
+;;; ROM, a caller in RAM that points R0 at an argument block and does
+;;; PUSHJ R6,@#122, and an image whose every word is its own index, so a
+;;; word out of place says where it came from.
+
+(test ricopy-copies-a-run-of-words-wherever-it-lies-in-the-blocks
+  "A run that starts and ends inside blocks, on their edges, or across
+them lands word for word with R0 = 0, R2-R6 and the argument block as
+they were, and nothing written on either side of the destination. A
+count of zero reads nothing. A run that leaves the disk returns the
+disk's code with the blocks before it in place and the rest untouched."
+  (uiop:with-temporary-file (:pathname source :type "img")
+    (uiop:with-temporary-file (:pathname image :type "dsk")
+      (write-image (assemble-string
+                    (format nil "	.ORG 0~%~{	.WORD ~O~%~}" (loop for i below 6144 collect (+ i 1))))
+                   source)
+      (is (= 0 (quietly (j18/disk:main (list "-o" (namestring image) "--blocks" "5"
+                                              "--image" (namestring source))))))
+      (let* ((rom (assemble-file (asdf:system-relative-pathname :j18 "rom/kernel.s")))
+             (caller (assemble-string
+                      (format nil "	.ORG 40000~%	MOVEA R0,ARGS~%	PUSHJ R6,@#122~%	HALT 0~%ARGS:	.BLKW 5~%")))
+             (args (sym-value (lookup (assembly-symbols caller) "ARGS")))
+             (words (disk-words image))
+             (untouched #o525252)
+             (buffer #o100000))
+        (is (null (assembly-errors rom)))
+        (labels ((call (first offset count dest &key (drive t))
+                   "The machine after RICOPY, or :lost if it did not come back
+to the HALT with R2-R6 and the argument block intact."
+                   (let ((cpu (cpu-reset (make-instance 'j18-cpu)))
+                         (block (list first offset count dest buffer)))
+                     (replace (memory cpu) (assembly-words rom) :start1 (assembly-origin rom))
+                     (replace (memory cpu) (assembly-words caller) :start1 #o40000)
+                     (replace (memory cpu) block :start1 args)
+                     (fill (memory cpu) untouched :start (- dest 4) :end (+ dest count 4))
+                     (make-disk cpu :path (and drive image) :latency 50)
+                     (setf (reg cpu 2) #o111111 (reg cpu 3) #o222222
+                           (reg cpu 4) #o333333 (reg cpu 5) #o444444 (reg cpu 6) #o41000
+                           (pc cpu) #o40000 (state cpu) :running)
+                     (run cpu :budget 2000000)
+                     (if (and (eq (state cpu) :halted) (= 0 (halt-code cpu))
+                              (equal (loop for r from 2 to 6 collect (reg cpu r))
+                                     '(#o111111 #o222222 #o333333 #o444444 #o41000))
+                              (equal block (coerce (subseq (memory cpu) args (+ args 5)) 'list)))
+                         cpu
+                         :lost)))
+                 (landed (cpu first offset count dest)
+                   "COUNT words of the image from OFFSET at DEST, and the four
+words on each side still as they were filled."
+                   (let ((from (+ (* first 2048) offset)))
+                     (and (every #'= (subseq (memory cpu) dest (+ dest count))
+                                 (subseq words from (+ from count)))
+                          (every (lambda (word) (= word untouched))
+                                 (subseq (memory cpu) (- dest 4) dest))
+                          (every (lambda (word) (= word untouched))
+                                 (subseq (memory cpu) (+ dest count) (+ dest count 4)))))))
+          (loop for (offset count) in '((#o13 #o7527)    ; past a header, ending inside the next block
+                                        (0 #o4000)       ; one block exactly
+                                        (#o4000 #o4000)  ; the second block exactly
+                                        (#o3777 1)       ; a block's last word
+                                        (#o3777 2)       ; two words, a block apart
+                                        (#o3000 #o7000)  ; three blocks, ragged at both ends
+                                        (5 1)
+                                        (0 0))
+                do (let ((cpu (call 1 offset count #o50000)))
+                     (is (not (eq cpu :lost)) "came back from ~O for ~O" offset count)
+                     (unless (eq cpu :lost)
+                       (is (eql 0 (reg cpu 0)) "R0 from ~O for ~O" offset count)
+                       (is (landed cpu 1 offset count #o50000) "~O for ~O" offset count))))
+          ;; A count of zero does not touch the disk: an empty drive is no error.
+          (let ((cpu (call 1 0 0 #o50000 :drive nil)))
+            (is (not (eq cpu :lost)))
+            (unless (eq cpu :lost) (is (eql 0 (reg cpu 0)))))
+          (let ((cpu (call 1 0 1 #o50000 :drive nil)))
+            (is (not (eq cpu :lost)))
+            (unless (eq cpu :lost) (is (eql 1 (reg cpu 0)))))
+          ;; DKSIZE is 5. Block 4 is read and its words delivered; block 5 is refused.
+          (let ((cpu (call 4 #o3000 #o2000 #o50000)))
+            (is (not (eq cpu :lost)))
+            (unless (eq cpu :lost)
+              (is (eql 2 (reg cpu 0)))
+              (is (every #'= (subseq (memory cpu) #o50000 #o51000)
+                         (subseq words (+ (* 4 2048) #o3000) (* 5 2048))))
+              (is (every (lambda (word) (= word untouched))
+                         (subseq (memory cpu) #o51000 #o52004))))))))))
+
 ;;; BLOCK and LOAD under the Forth: the assembled ROM, an image from
 ;;; j18disk, the disk slow to answer, and lines typed at the prompt.
 

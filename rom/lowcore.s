@@ -90,6 +90,9 @@ RBLOCK:	JUMPA ROMBLK
 	.ORG 120
 RCLK:	JUMPA RTICKS
 
+	.ORG 122
+RICOPY:	JUMPA RCPIMG
+
 ; Interrupt slots go through here until a driver, DDT,
 ; or an operating system says otherwise.
 IVECS:	TRPENT	; 40: Entered from a TRAP, heedless of number
@@ -543,4 +546,96 @@ WAITRD:	SKIPL DKCSR
 RTICKS:	SKIPL CKCSR
 	 JRST RTICKS
 	MOVEM R0,CKTAKE
+	POPJ RSP
+
+; RICOPY: Copy a run of words from the disk to memory.
+;
+; The fixed entry at 122, never repointed. The run is given as it lies
+; in an image, which here means only blocks that follow one another on
+; the disk: so many words, starting so far in, counted from the image's
+; first block. The run may begin and end anywhere in a block. What an
+; image holds and where its parts belong is the caller's to know; this
+; knows that a block is 4000 words and nothing more.
+;
+; Args:
+; 	R0 = the address of an argument block:
+;
+;	     +--------------+
+;	 +0  | first block  |  of the image, a disk block number
+;	 +1  | offset       |  of the run's first word, from the image's
+;	 +2  | count        |  words in the run
+;	 +3  | destination  |  address of the run's first word in memory
+;	 +4  | buffer       |  address of 4000 words this may use
+;	     +--------------+
+;
+; 	The block is read and never written. The buffer must lie clear
+; 	of the destination's count words.
+; Stack:
+; 	R6 holds the stack pointer. Entered by PUSHJ RSP,RICOPY, left by
+; 	POPJ, net zero. Takes five words below the return address.
+;
+; Clobbers:
+; 	R0, R1, by the ROM entry rule.
+; Preserves:
+; 	All other registers.
+;
+; Reads:
+; 	The disk, through RBLOCK: each block the run touches, once, in
+; 	order, whole, into the buffer. The disk block read is the first
+; 	block plus the offset's block; that sum is the one place that
+; 	says an image's blocks are consecutive.
+; Writes:
+; 	The buffer, and the destination's count words and no others.
+;
+; Checks:
+; 	Nothing itself. A run that leaves the disk, or a buffer past
+; 	MEMTOP, is RBLOCK's error. A destination past MEMTOP is a bounds
+; 	trap. A count of zero reads nothing and returns 0.
+;
+; Blocks:
+; 	As RBLOCK, once for each block read.
+; Interrupts:
+; 	As RBLOCK. The copy out of the buffer is a BLT and can be
+; 	interrupted. Not reentrant: no interrupt handler may call it.
+;
+; Returns:
+; 	R0 = 0 if every word was copied, else RBLOCK's code, 1-7. After
+; 	an error the words from the blocks before the failing one are in
+; 	place, the rest of the destination is as it was, and the buffer's
+; 	contents are undefined.
+
+IMGOFF=R2	; Image offset
+IMGWCT=R3	; Image word count
+IMGDST=R4	; Image destination address
+RCPIMG:	PUSH RSP,{R2,R3,R4,R5}
+	MOVE R5,R0	; R0 contains the arg block pointer
+	MOVE IMGOFF,1(R5)
+	MOVE IMGWCT,2(R5)
+	MOVE IMGDST,3(R5)
+	JUMPE IMGWCT,RCERLY
+
+RCPLP:	MOVE R0,IMGOFF
+	LSH R0,#-13
+	ADD R0,(R5)
+	MOVE R1,4(R5)
+	PUSHJ RSP,RBLOCK
+	JUMPN R0,RCPOUT
+
+	MOVE R0,IMGOFF
+	AND R0,#3777
+	MOVE R1,#4000
+	SUB R1,R0
+	CAMLEU R1,IMGWCT	; Either R1's value or IMGWCT,
+	 MOVE R1,IMGWCT		; whichever is smaller
+	ADD R0,4(R5)
+
+	SUB IMGWCT,R1
+	ADD IMGOFF,R1
+	ADD R1,IMGDST		; R1 = old dest + take-count
+	EXCH R1,IMGDST		; swap: R1 = old dest, IMGDST = new
+	BLT R0,-1(IMGDST)
+	JUMPN IMGWCT,RCPLP
+
+RCERLY:	SETZ R0
+RCPOUT:	POP RSP,{R2,R3,R4,R5}
 	POPJ RSP
