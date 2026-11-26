@@ -24,7 +24,8 @@ is a register machine with PDP blood.
 
 ## Assembling
 
-    bin/j18as [-o image] [-l listing] [-s symbols] [--strict] [-q] source.s ...
+    bin/j18as [-o image] [-l listing] [-s symbols] [--strict] [-q]
+              [--program | --split | --absolute] [--stack words] source.s ...
 
 The image is the dense layout, headerless, from the assembly's origin; the
 symbol file is text, `.ORIGIN` and `.ENTRY` first, then every symbol with
@@ -44,6 +45,36 @@ bss, units in the order given. `.END` ends its own unit. One source that
 uses none of the four directives assembles exactly as it always has, and
 none of them is ever required. This is how the C compiler's output is
 put together; the ROM does not use it.
+
+A program image is for a loader that has never seen the program: a
+header, then the text, then the data. It is written only when asked for,
+and a source needs nothing in it to be built either way.
+
+- `--program`: placeable anywhere and in one piece, assembled from 0.
+- `--split`: placeable, with `.TEXT` from 400000 and `.DATA` and `.BSS`
+  from 0, the high and low segments of a process. A PC-relative operand
+  reaches from one to the other.
+- `--absolute`: in one piece, to be loaded where it was assembled, for
+  code that runs unrelocated.
+- `--stack n`: the stack room in words, octal.
+
+The header is eleven words, 13 in octal, numbered here in octal:
+
+    0-1  MAGICK in SIXBIT, 554147 514353
+    2    flags: 1 split, 2 absolute
+    3    the header's length, 13
+    4    words of text
+    5    words of data
+    6    words of bss, which is not stored
+    7    words of the low segment up to the top of the stack; in an
+         image of one piece the text is among them
+    10   entry: .END's, or the start of the text
+    11   load address if absolute, otherwise 0 for the loader to fill
+    12   words of symbol table after the data; none yet
+
+A program image refuses a word in `.BSS` that is not zero, a word outside
+the three sections, a placeable image of one piece that does not begin
+at 0, and a low segment of more than 400000 words.
 
 The total on the summary line is the image's length, gaps included. An
 assembly of more than one file or 4K block then lists the words each file

@@ -19,6 +19,10 @@
            #:assembly-errors #:assembly-error-strings #:assembly-strict #:assembly-entry
            #:stmt #:stmt-line #:stmt-source #:stmt-address #:stmt-size #:stmt-words #:stmt-kind
            #:assemble-string #:assemble-file #:assemble-files #:assemble-sources #:plain-name #:write-image #:write-listing
+           #:assembly-program #:image-words #:program-header #:program-total
+           #:program-split #:program-absolute #:program-stack #:program-bss
+           #:program-text #:program-data #:program-text-origin #:program-data-origin
+           #:+program-magic+ #:+program-header-words+ #:+program-split+ #:+program-absolute+
            #:assembly-file-sizes #:assembly-block-sizes #:write-sizes
            ;; macros
            #:macro #:macro-name #:macro-parameters #:macro-body #:+expansion-limit+))

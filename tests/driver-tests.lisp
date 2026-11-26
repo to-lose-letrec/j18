@@ -36,6 +36,33 @@ the symbol file leads with origin and entry and lists symbols by value."
                    "PI      017740" "APR     017760")
                  (remove "" (uiop:read-file-lines symbols) :test #'string=))))))
 
+(test j18as-writes-a-program-image-when-asked-and-its-marks-stay-out-of-the-symbols
+  (let ((source  (scratch-path "program.s"))
+        (image   (scratch-path "program.img"))
+        (symbols (scratch-path "program.sym")))
+    (with-open-file (out source :direction :output :if-exists :supersede)
+      (format out "T: MOVE R0,D~%.DATA~%D: .WORD 7~%.BSS~%.BLKW 2~%"))
+    (flet ((run (&rest switches)
+             (let ((*standard-output* (make-broadcast-stream))
+                   (*error-output* (make-broadcast-stream)))
+               (j18/as:main (append switches (list (namestring source) "-o" (namestring image)
+                                                   "-s" (namestring symbols))))))
+           (words () (coerce (unpack-octets (read-octets image)) 'list)))
+      (is (= 0 (run "--split" "--stack" "100")))
+      (is (equalp (magic-then 1 #o13 2 1 2 #o103 #o400000 0 0) (coerce (subseq (words) 0 11) 'vector)))
+      (is (equal '(".ORIGIN 000000" ".ENTRY  400000" "D       000000" "PI      017740"
+                   "APR     017760" "T       400000")
+                 (remove "" (uiop:read-file-lines symbols) :test #'string=)))
+      (is (= 0 (run "--program")))
+      (is (= 0 (third (words))))
+      (is (= 0 (run "--absolute")))
+      (is (= 2 (third (words))))
+      (is (= 0 (run)))
+      (is (equal '(#o100670 0 7) (subseq (words) 0 3)) "no header unless asked")
+      (is (= 2 (run "--split" "--absolute")))
+      (is (= 2 (run "--stack" "100")))
+      (is (= 2 (run "--program" "--stack" "9"))))))
+
 (defmacro quietly (&body body)
   `(let ((*standard-output* (make-broadcast-stream))) ,@body))
 

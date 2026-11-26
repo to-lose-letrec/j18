@@ -7,6 +7,10 @@
 ;;;; not .GLOBL is private to it. .TEXT, .DATA and .BSS name the section
 ;;;; of the lines after them; the sections are laid out in that order.
 ;;;; A single source that uses none of the four directives is untouched.
+;;;;
+;;;; For a program image the ends of the three sections are marked, and a
+;;;; split one has its text at 400000 and its data and bss from 0: the high
+;;;; and low segments of a process.
 
 (in-package #:j18/asm)
 
@@ -92,9 +96,24 @@ spelled like one."
               (mapc #'mark rest)
               (mapc #'mark (rest rest))))))))
 
-(defun arrange-units (units)
-  "One token list from UNITS, a list of token lists."
-  (if (and (null (rest units)) (not (unit-directives-p (first units))))
+(defparameter +text-end+ (format nil "~CETEXT" +scope-mark+))
+(defparameter +data-end+ (format nil "~CEDATA" +scope-mark+))
+(defparameter +bss-end+  (format nil "~CEBSS" +scope-mark+))
+(defconstant +split-text-origin+ #o400000)
+
+(defun marker-line (name)
+  "A line that labels the address it stands at with NAME, which no source can spell."
+  (let ((tokens (tokenize (format nil "X:~%"))))
+    (setf (token-value (first tokens)) name)
+    tokens))
+
+(defun origin-line (address)
+  (tokenize (format nil ".ORG ~O~%" address)))
+
+(defun arrange-units (units &key program)
+  "One token list from UNITS, a list of token lists. PROGRAM is nil,
+:single or :split."
+  (if (and (null (rest units)) (not (unit-directives-p (first units))) (not program))
       (first units)
       (let ((sections (list :text '() :data '() :bss '()))
             (end nil))
@@ -113,6 +132,12 @@ spelled like one."
                               (push (list (first line) (second line) (car (last line)))
                                     (getf sections section)))
                           (unless (eq directive :globl) (setf section directive))))))))
-        (append (loop for section in '(:text :data :bss)
-                      append (apply #'append (reverse (getf sections section))))
-                end))))
+        (flet ((section (name) (apply #'append (reverse (getf sections name)))))
+          (if program
+              (append (and (eq program :split) (origin-line +split-text-origin+))
+                      (section :text) (marker-line +text-end+)
+                      (and (eq program :split) (origin-line 0))
+                      (section :data) (marker-line +data-end+)
+                      (section :bss) (marker-line +bss-end+)
+                      end)
+              (append (section :text) (section :data) (section :bss) end))))))

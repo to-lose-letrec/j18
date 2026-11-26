@@ -18,7 +18,8 @@
   (register-aliases (make-hash-table :test 'equal))
   (entry nil)                   ; from .END; the origin when nil
   symtab                        ; the .SYMTAB statement, if there is one
-  (symtab-entries '()))         ; its entries in order: (name6 . name), labels first
+  (symtab-entries '())          ; its entries in order: (name6 . name), labels first
+  program)                      ; a program image's layout, or nil: see PROGRAM below
 
 (defun assembly-error-strings (assembly)
   (mapcar #'princ-to-string (assembly-errors assembly)))
@@ -803,9 +804,91 @@ stray .ORG would overwrite a slot in silence."
   (unless (assembly-entry assembly)
     (setf (assembly-entry assembly) (assembly-origin assembly))))
 
-(defun assemble-sources (sources &key strict)
+;;; A program image: a header, the text, the data. What a loader needs
+;;; to place a program it has never seen, and what exec needs later.
+
+(defparameter +program-magic+ "MAGICK" "Six characters, two words of SIXBIT, that begin every program image.")
+(defconstant +program-header-words+ 11)
+(defconstant +program-split+ 1 "Flag: text for the high segment, data for the low.")
+(defconstant +program-absolute+ 2 "Flag: runs unrelocated and must be loaded at its load address.")
+
+(defstruct program
+  split absolute (stack 0)
+  (text-origin 0) (text #()) (data-origin 0) (data #()) (bss 0))
+
+(defun program-total (program)
+  "Words of the low segment up to the top of the stack; in a single
+image the text is in it."
+  (+ (if (program-split program) 0 (length (program-text program)))
+     (length (program-data program)) (program-bss program) (program-stack program)))
+
+(defun program-header (assembly)
+  (let ((program (assembly-program assembly)))
+    (append (sixbit-words +program-magic+)
+            (list (logior (if (program-split program) +program-split+ 0)
+                          (if (program-absolute program) +program-absolute+ 0))
+                  +program-header-words+
+                  (length (program-text program))
+                  (length (program-data program))
+                  (program-bss program)
+                  (program-total program)
+                  (assembly-entry assembly)
+                  (if (program-absolute program) (program-text-origin program) 0)
+                  0))))                                ; words of symbol table: none yet
+
+(defun words-between (assembly low high)
+  "The words placed from LOW up to HIGH, zero where nothing was."
+  (let ((words (make-array (- high low) :initial-element 0)))
+    (dolist (stmt (assembly-statements assembly) words)
+      (loop for word in (stmt-words stmt)
+            for address from (stmt-address stmt)
+            do (when (< (1- low) address high)
+                 (setf (aref words (- address low)) word))))))
+
+(defun lay-out-program (assembly explicit-entry)
+  "Fill in the program's layout from the section marks; an error for a
+word outside the three sections, a word in .BSS that is not zero, a
+placeable image not at 0, or a size no segment holds."
+  (let* ((program (assembly-program assembly))
+         (table (assembly-symbols assembly))
+         (text-end (sym-value (lookup table +text-end+)))
+         (data-end (sym-value (lookup table +data-end+)))
+         (bss-end (sym-value (lookup table +bss-end+)))
+         (text-origin (if (program-split program) +split-text-origin+ (assembly-origin assembly)))
+         (data-origin (if (program-split program) 0 text-end)))
+    (flet ((complain (stmt control &rest arguments)
+             (note-error assembly (make-condition 'semantic-error
+                                                  :line (if stmt (stmt-line stmt) 0) :column 0
+                                                  :file (and stmt (stmt-file stmt))
+                                                  :message (apply #'format nil control arguments)))))
+      (dolist (stmt (assembly-statements assembly))
+        (when (stmt-words stmt)
+          (let ((low (stmt-address stmt))
+                (high (+ (stmt-address stmt) (length (stmt-words stmt)))))
+            (cond ((or (<= text-origin low high text-end) (<= data-origin low high data-end)))
+                  ((not (<= data-end low high bss-end))
+                   (return (complain stmt "a program image holds .TEXT, .DATA and .BSS; ~O is in none of them" low)))
+                  ((notevery #'zerop (stmt-words stmt))
+                   (return (complain stmt ".BSS is not stored in a program image, so it holds only zeros")))))))
+      (when (and (not (program-split program)) (not (program-absolute program)) (/= text-origin 0)
+                 (< text-origin text-end))
+        (complain nil "a placeable program begins at 0, not ~O" text-origin))
+      (setf (program-text-origin program) text-origin
+            (program-data-origin program) data-origin
+            (program-text program) (words-between assembly text-origin (max text-origin text-end))
+            (program-data program) (words-between assembly data-origin (max data-origin data-end))
+            (program-bss program) (max 0 (- bss-end data-end)))
+      (when (> (program-total program) #o400000)
+        (complain nil "the low segment would be ~O words; a segment holds 400000" (program-total program)))
+      (when (and (program-split program) (> (length (program-text program)) #o377777))
+        (complain nil "the text is ~O words; the high segment holds 377777" (length (program-text program))))
+      (unless explicit-entry
+        (setf (assembly-entry assembly) text-origin)))))
+
+(defun assemble-sources (sources &key strict program)
   "Assemble SOURCES, a list of (text . file), as one image; each is a
-unit. The result's errors list is empty on success."
+unit. PROGRAM, a plist of :split, :absolute and :stack, asks for a program
+image. The result's errors list is empty on success."
   (let* ((assembly (make-assembly :strict strict))
          (lines (make-hash-table :test 'equal))
          (predefined (loop for (name . value) in +predefined-symbols+
@@ -821,37 +904,52 @@ unit. The result's errors list is empty on success."
                     (note-error assembly (make-condition 'syntax-error :line 0 :column 0
                                                                        :message (princ-to-string e)))
                     nil)))
-         (tokens (and units (arrange-units units))))
+         (tokens (and units (arrange-units units :program (and program (if (getf program :split) :split :single))))))
     (declare (ignore predefined))
     (when tokens
       (setf (assembly-statements assembly) (pass-one assembly tokens lines))
       (when (assembly-symtab assembly) (size-symtab assembly))
       (pass-two assembly)
-      (collect-words assembly))
+      (let ((explicit-entry (assembly-entry assembly)))
+        (collect-words assembly)
+        (when program
+          (setf (assembly-program assembly)
+                (make-program :split (getf program :split) :absolute (getf program :absolute)
+                              :stack (or (getf program :stack) 0)))
+          (lay-out-program assembly explicit-entry))))
     (setf (assembly-errors assembly) (nreverse (assembly-errors assembly)))
     assembly))
 
-(defun assemble-string (source &key strict file)
+(defun assemble-string (source &key strict file program)
   "Assemble SOURCE; the result's errors list is empty on success."
-  (assemble-sources (list (cons source file)) :strict strict))
+  (assemble-sources (list (cons source file)) :strict strict :program program))
 
-(defun assemble-file (path &key strict)
-  (assemble-string (read-source path) :strict strict :file (namestring path)))
+(defun assemble-file (path &key strict program)
+  (assemble-string (read-source path) :strict strict :file (namestring path) :program program))
 
-(defun assemble-files (paths &key strict)
+(defun assemble-files (paths &key strict program)
   "Each of PATHS is a unit of one image."
   (if (rest paths)
       (assemble-sources (loop for path in paths collect (cons (read-source path) (namestring path)))
-                        :strict strict)
-      (assemble-file (first paths) :strict strict)))
+                        :strict strict :program program)
+      (assemble-file (first paths) :strict strict :program program)))
 
 ;;; Output.
 
+(defun image-words (assembly)
+  "What the image file holds: the words from the origin up, or for a
+program its header, text and data."
+  (let ((program (assembly-program assembly)))
+    (if program
+        (concatenate 'vector (program-header assembly) (program-text program) (program-data program))
+        (assembly-words assembly))))
+
 (defun write-image (assembly path)
   "The assembled words in the dense layout, to PATH. The image begins at
-the assembly's origin; the loader is told where."
+the assembly's origin; the loader is told where. A program image says
+where itself."
   (with-open-file (out path :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
-    (write-sequence (pack-words (assembly-words assembly)) out))
+    (write-sequence (pack-words (image-words assembly)) out))
   (assembly-origin assembly))
 
 (defun write-listing (assembly &optional (stream *standard-output*))

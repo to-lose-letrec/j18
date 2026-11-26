@@ -437,6 +437,82 @@ ISP stays legal in reg, where code 7 is the interrupt stack pointer."
     (is (= #o1001 (sym-value (lookup (assembly-symbols assembly) "D"))))
     (is (= #o1003 (sym-value (lookup (assembly-symbols assembly) "B"))))))
 
+;;; Program images.
+
+(defparameter +program-source+
+  (format nil ".TEXT~%T: MOVE R0,D~%JRST T~%.DATA~%D: .WORD 7,10~%.BSS~%B: .BLKW 3~%"))
+
+(defun program-of (source &rest program)
+  (assemble-string source :program program))
+
+(defun magic-then (&rest words)
+  "The header's mark, whatever it is spelled, then WORDS, as a vector."
+  (coerce (append (j18/asm::sixbit-words +program-magic+) words) 'vector))
+
+(defun value-of (assembly name)
+  (sym-value (lookup (assembly-symbols assembly) name)))
+
+(test a-split-program-has-text-high-data-low-and-a-header-saying-so
+  "Text from 400000, data and bss from 0; a PC-relative operand reaches
+from one to the other. The header: the mark, flags, its own length, the
+three sizes, the low segment's total with the stack, the entry, no load
+address, no symbols; then the text and the data, and no bss."
+  (let ((assembly (program-of +program-source+ :split t :stack #o100)))
+    (is (null (assembly-errors assembly)))
+    (is (= #o400000 (value-of assembly "T")))
+    (is (= 0 (value-of assembly "D")))
+    (is (= 2 (value-of assembly "B")))
+    (let ((text (program-text (assembly-program assembly))))
+      (is (= 3 (length text)))
+      (is (= #o377776 (aref text 1)) "D from the word after the MOVE"))
+    (is (equalp (magic-then 1 #o13 3 2 3 #o105 #o400000 0 0)
+                (subseq (image-words assembly) 0 +program-header-words+)))
+    (is (equalp #(7 #o10) (subseq (image-words assembly) (+ +program-header-words+ 3))))))
+
+(test a-single-program-is-one-piece-from-0-and-its-total-counts-the-text
+  (let ((assembly (program-of +program-source+ :stack #o100)))
+    (is (null (assembly-errors assembly)))
+    (is (= 0 (value-of assembly "T")))
+    (is (= 3 (value-of assembly "D")))
+    (is (= 5 (value-of assembly "B")))
+    (is (equalp (magic-then 0 #o13 3 2 3 #o110 0 0 0)
+                (subseq (image-words assembly) 0 +program-header-words+)))
+    (is (= (+ +program-header-words+ 5) (length (image-words assembly))))))
+
+(test an-absolute-program-names-where-it-must-load-and-end-names-its-entry
+  (let ((assembly (program-of (format nil ".ORG 40000~%.WORD 1~%GO: .WORD 2~%.DATA~%.WORD 3~%.BSS~%.BLKW 4~%.END GO~%")
+                              :absolute t)))
+    (is (null (assembly-errors assembly)))
+    (is (equalp (magic-then 2 #o13 2 1 4 7 #o40001 #o40000 0 1 2 3)
+                (image-words assembly)))))
+
+(test a-program-of-several-units-gathers-each-section
+  (let ((assembly (assemble-sources (list (cons (format nil ".GLOBL A~%A: .WORD B~%.DATA~%.WORD 5~%") "one.s")
+                                          (cons (format nil ".GLOBL B~%.DATA~%B: .WORD 6~%.TEXT~%.WORD A~%") "two.s"))
+                                    :program '(:split t))))
+    (is (null (assembly-errors assembly)))
+    (is (equalp #(1 #o400000) (program-text (assembly-program assembly))))
+    (is (equalp #(5 6) (program-data (assembly-program assembly))))))
+
+(test a-program-refuses-what-its-image-cannot-hold
+  (flet ((complaint (source &rest program)
+           (first (assembly-error-strings (apply #'program-of source program)))))
+    (is (search "only zeros" (complaint (format nil ".WORD 1~%.BSS~%.WORD 2~%") :split t)))
+    (is (search "in none of them" (complaint (format nil ".ORG 1000~%.WORD 1~%") :split t)))
+    (is (search "begins at 0" (complaint (format nil ".ORG 1000~%.WORD 1~%") :stack 0)))
+    (is (search "a segment holds" (complaint (format nil ".WORD 1~%") :stack #o400000)))
+    (is (null (complaint (format nil ".WORD 1~%") :stack #o377777)))))
+
+(test without-the-asking-nothing-of-a-program-is-there
+  "The same source with no program asked for: the image is the words from
+the origin, no section mark is defined, and no symbol has an empty name."
+  (let ((assembly (assemble-string +program-source+)))
+    (is (null (assembly-program assembly)))
+    (is (eq (assembly-words assembly) (image-words assembly)))
+    (is (= 8 (length (assembly-words assembly))))
+    (is (loop for entry being the hash-values of (assembly-symbols assembly)
+              never (find (code-char 1) (sym-name entry))))))
+
 (test a-name-is-private-to-its-unit-unless-it-is-globl
   "Both units have a COUNT and an ADD, a label spelled like a mnemonic;
 each sees its own. SHARED is one symbol."
