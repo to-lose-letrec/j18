@@ -615,8 +615,8 @@ RCPIMG:	PUSH RSP,{R2,R3,R4,R5}
 	JUMPE IMGWCT,RCERLY
 
 RCPLP:	MOVE R0,IMGOFF
-	LSH R0,#-13
-	ADD R0,(R5)
+	LSH R0,#-13	; Offset in words -> blocks in image
+	ADD R0,(R5)	; + the image's first block = disk block
 	MOVE R1,4(R5)
 	PUSHJ RSP,RBLOCK
 	JUMPN R0,RCPOUT
