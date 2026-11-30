@@ -16,13 +16,14 @@
   (:report (lambda (c s) (write-string (usage-message c) s))))
 
 (defparameter +usage+
-  "usage: j18 [-i] [--wait] [-s symbols] [--origin n] [--entry n] [--budget n] [--divisor n] [--tick n] [--memory words] [--disk image.dsk] image.img")
+  "usage: j18 [-i] [--wait] [-s symbols] [--origin n] [--entry n] [--budget n] [--divisor n] [--tick n] [--memory words] [--disk image.dsk] [--latency n] image.img")
 
 (defun parse-arguments (args)
   "A plist :image :sym :origin :entry :budget :divisor :tick :memory
-:interactive :wait :disk; numbers are octal, as addresses are everywhere else; --memory is a
-size in words, 200000 for a 64K machine."
-  (let (image sym origin entry budget divisor tick memory interactive wait disk)
+:interactive :wait :disk :latency; numbers are octal, as addresses are everywhere else; --memory is a
+size in words, 200000 for a 64K machine, and --latency the instructions the disk holds READY clear
+after a command."
+  (let (image sym origin entry budget divisor tick memory interactive wait disk latency)
     (loop while args
           do (let ((arg (pop args)))
                (flet ((value ()
@@ -44,6 +45,7 @@ size in words, 200000 for a 64K machine."
                           (error 'usage-error :message "--tick is at least 1 instruction")))
                        ((string= arg "--memory") (setf memory (number (value))))
                        ((string= arg "--disk") (setf disk (value)))
+                       ((string= arg "--latency") (setf latency (number (value))))
                        ((and (plusp (length arg)) (char= (char arg 0) #\-))
                         (error 'usage-error :message (format nil "unknown option ~A" arg)))
                        (image (error 'usage-error :message "one image at a time"))
@@ -51,7 +53,7 @@ size in words, 200000 for a 64K machine."
     (unless image (error 'usage-error :message "no image"))
     (list :image image :sym sym :origin origin :entry entry
           :budget budget :divisor divisor :tick tick :memory memory
-          :interactive interactive :wait wait :disk disk)))
+          :interactive interactive :wait wait :disk disk :latency latency)))
 
 (defun report (reason detail)
   "The stop line, the registers, and the next few instructions."
@@ -74,8 +76,9 @@ sleep between polls ends early for the clock's next tick."
                (sleep (min 1/100 (or (j18/emu:clock-due-in clock) 1/100))))
     #+sbcl (sb-sys:interactive-interrupt () nil)))
 
-(defun run (&key image sym origin entry budget divisor tick memory interactive wait disk)
+(defun run (&key image sym origin entry budget divisor tick memory interactive wait disk latency)
   (boot image :sym sym :origin origin :entry entry :divisor (or divisor 0) :disk disk :tick tick
+        :disk-latency (or latency 0)
         :memory-words (or memory j18/isa:+memory-words+)
         :quiet (not interactive))
   (if interactive

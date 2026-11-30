@@ -332,6 +332,31 @@ TX:	SKIPL @#10060
             (is (= 0 status))
             (is (uiop:string-prefix-p "Hello, block!" (get-output-stream-string out)))))))))
 
+;;; --latency: the same read, but halting 1 if READY is still set right
+;;; after the command. Without the option the transfer is done by then.
+
+(test j18-latency-holds-the-disk-busy-after-a-command
+  (uiop:with-temporary-file (:pathname text :type "fs")
+    (uiop:with-temporary-file (:pathname image :type "dsk")
+      (uiop:with-temporary-file (:pathname program :type "img" :element-type '(unsigned-byte 8))
+        (with-open-file (out text :direction :output :if-exists :supersede)
+          (format out "Hello, block!~%"))
+        (quietly (j18/disk:main (list "-o" (namestring image) (namestring text))))
+        (let ((origin (write-image
+                       (assemble-string
+                        (format nil "~A	SKIPL @#10100~%	 HALT 0~%	HALT 1~%"
+                                (subseq +disk-read-source+ 0 (search "WAIT:" +disk-read-source+))))
+                       program)))
+          (flet ((status (&rest options)
+                   (let ((*standard-output* (make-broadcast-stream)))
+                     (j18/run:main (append options
+                                           (list "--disk" (namestring image)
+                                                 "--origin" (format nil "~O" origin)
+                                                 "--entry" "100" (namestring program)))))))
+            (is (= 0 (status "--latency" "100")))
+            (is (= 1 (status)))
+            (is (= 2 (quietly (status "--latency" "x"))))))))))
+
 ;;; RBLOCK, the ROM's disk read, against an image from j18disk: the
 ;;; assembled ROM, a caller in RAM that does PUSHJ R6,@#116 and halts,
 ;;; and the disk holding READY clear for a while after each command, so
