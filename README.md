@@ -116,7 +116,7 @@ so `PUSHJ R6,@CEMIT` and the rest are available to it.
 
     bin/j18 [-i] [--wait] [-s symbols] [--origin n] [--entry n] [--budget n]
             [--divisor n] [--tick n] [--memory words] [--disk image.dsk]
-            [--latency n] image.img
+            [--latency n] [--line-in file] [--line-out file] image.img
 
 The terminal is the UART, and `^Z` is the console key, the level-7
 device at 10020 that DDT answers; the machine never sees it as a
@@ -133,7 +133,11 @@ an image file in the disk controller at 10100, written through on every
 write and write-protected if the host won't let it be written; without
 it the drive is empty and PRESENT is clear. `--latency` is how many
 instructions the controller holds READY clear after a command, 0 without
-it, so a driver that waits for the disk has something to wait for. The clock at 10120 ticks 60
+it, so a driver that waits for the disk has something to wait for. A
+second UART, the same device as the first, is at 10140 and 10160 on the
+same level: `--line-in` names what it receives and `--line-out` what
+its output is added to, each a file, a FIFO or a terminal, and without
+them nothing arrives and what is sent is dropped. The clock at 10120 ticks 60
 times a second of the host's time once something enables it; `--tick`
 makes a tick that many instructions instead, and gives a waiting machine
 its tick at once, so a run repeats exactly and a run through a pipe gets

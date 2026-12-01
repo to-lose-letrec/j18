@@ -357,6 +357,42 @@ TX:	SKIPL @#10060
             (is (= 1 (status)))
             (is (= 2 (quietly (status "--latency" "x"))))))))))
 
+;;; --line-in and --line-out: the second UART, at 10140 and 10160. The
+;;; program types A on the first and B on the second, then waits for a
+;;; character on the second and sends it back there.
+
+(test j18-second-uart-reads-and-writes-its-own-files
+  (uiop:with-temporary-file (:pathname in :type "txt")
+    (uiop:with-temporary-file (:pathname out :type "txt")
+      (uiop:with-temporary-file (:pathname program :type "img" :element-type '(unsigned-byte 8))
+        (with-open-file (stream in :direction :output :if-exists :supersede)
+          (write-char #\x stream))
+        (let* ((origin (write-image
+                        (assemble-string "	.ORG 100
+	MOVE R0,#101
+	MOVEM R0,@#10061
+	MOVE R0,#102
+	MOVEM R0,@#10161
+WAIT:	SKIPL @#10140
+	 JRST WAIT
+	MOVE R0,@#10141
+	MOVEM R0,@#10142
+	MOVEM R0,@#10161
+	HALT 0
+")
+                        program))
+               (console (make-string-output-stream))
+               (status (let ((*standard-output* console))
+                         (j18/run:main (list "--line-in" (namestring in) "--line-out" (namestring out)
+                                             "--budget" "10000"
+                                             "--origin" (format nil "~O" origin) "--entry" "100"
+                                             (namestring program))))))
+          (is (= 0 status))
+          (is (uiop:string-prefix-p "A" (get-output-stream-string console)))
+          (is (string= "Bx" (uiop:read-file-string out)))
+          (is (= 2 (quietly (j18/run:main (list "--line-in" "/nonexistent/line"
+                                                (namestring program)))))))))))
+
 ;;; RBLOCK, the ROM's disk read, against an image from j18disk: the
 ;;; assembled ROM, a caller in RAM that does PUSHJ R6,@#116 and halts,
 ;;; and the disk holding READY clear for a while after each command, so

@@ -7,6 +7,8 @@
 
 ;;; Receiver, block 2 at 10040: URCSR, URBUF, URTAKE, URBAUD.
 ;;; Transmitter, block 3 at 10060: UXCSR, UXBUF.
+;;; A second UART is the same thing again at blocks 6 and 7, 10140 and
+;;; 10160, on the same level.
 ;;; INPUT is a function returning the next host octet or nil; OUTPUT is a
 ;;; character stream. The divisor is cycles per character on both sides;
 ;;; 0 is no timing: a character is delivered whenever READY is clear, so
@@ -14,6 +16,7 @@
 ;;; overruns, and the transmitter is ready again on the next poll.
 
 (defconstant +uart-level+ 4)
+(defconstant +second-uart-block+ 6)
 
 (defclass uart ()
   ((input  :initarg :input  :initform (constantly nil))

@@ -239,11 +239,13 @@ an unhandled trap; the budget; Ctrl-C. Returns the reason and a detail."
 
 (defun boot (image &key sym origin entry (input *standard-input*) (output *standard-output*)
                          (divisor 0) (memory-words j18/isa:+memory-words+) disk (disk-latency 0)
-                         tick quiet)
+                         line-input line-output tick quiet)
   "A fresh machine in *M* with IMAGE loaded at ORIGIN and PC at ENTRY, both
 defaulting from the .sym file beside the image when there is one, a
 UART on INPUT and OUTPUT with DIVISOR cycles per character, 0 for no
-timing, the console key, pressed by a ^Z in INPUT, a disk controller with
+timing, a second UART on the streams LINE-INPUT and LINE-OUTPUT, either
+of which may be nil for nothing connected, the console key, pressed by a
+^Z in INPUT, a disk controller with
 the image file DISK as its medium, or an empty drive, READY returning
 DISK-LATENCY instructions after a command, a clock ticking on the host's
 time, or every TICK instructions, and MEMORY-WORDS of physical memory,
@@ -260,6 +262,9 @@ Returns the machine."
       (setf (j18/emu:divisor (j18/emu:make-uart cpu :input (j18/emu:key-filter (j18/emu:stream-input input) key)
                                                     :output output))
             divisor))
+    (j18/emu:make-uart cpu :block j18/emu:+second-uart-block+
+                           :input (if line-input (j18/emu:stream-input line-input) (constantly nil))
+                           :output (or line-output (make-broadcast-stream)))
     (j18/emu:make-disk cpu :path disk :latency disk-latency)
     (j18/emu:make-clock cpu :interval tick)
     (let ((words (j18/emu:load-image cpu (read-octets image) :address origin)))
