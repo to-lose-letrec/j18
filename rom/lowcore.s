@@ -48,6 +48,10 @@ DDTRAM=CONTAB+6
 VEC=CONTAB+10
 DDTSAV=CONTAB+25
 
+SCKEY=CONTAB+36		; Saved last target of CKEY
+SCEMIT=CONTAB+37	; Saved last target of CEMIT
+SCRESM=CONTAB+40	; Saved last target of CRESUM
+
 	.ORG 40
 	JUMPA @VEC+0
 	JUMPA @VEC+1
@@ -131,11 +135,36 @@ XSTK:	HALT 70
 ; By contrast, TRCENT and TRPENT are only DDT's concern.
 KEYENT:	MOVEM R0,KYTAKE
 	PUSH ISP,{R0..R6}
-	MOVEA R0,ICONS
-	MOVE R1,#CONTAB
-	BLT R0,CONTAB+[ICONE-ICONS]-1
+
+; There are cases where we don't know what an operating system pointed these
+; subroutines at, at the time we enter DDT.
+;
+; Now, it's rude and unhelpful to just obliterate and re-point things, so let's
+; be good citizens.
+	MOVE R0,@#CKEY
+	MOVEM R0,@#SCKEY
+	MOVE R0,@#CEMIT
+	MOVEM R0,@#SCEMIT
+	MOVE R0,@#CRESUM
+	MOVEM R0,@#SCRESM
+
+	MOVEA R0,RKEY
+	MOVEM R0,@#CKEY
+	MOVEA R0,REMIT
+	MOVEM R0,@#CEMIT
+	MOVEA R0,KEYRST
+	MOVEM R0,@#CRESUM
+
 	MOVE R3,#56
 	JUMPA DDTENT
+
+KEYRST:	MOVE R0,@#SCKEY
+	MOVEM R0,@#CKEY
+	MOVE R0,@#SCEMIT
+	MOVEM R0,@#CEMIT
+	MOVE R0,@#SCRESM
+	MOVEM R0,@#CRESUM
+	JUMPA (R0)
 
 ; Primitive system calls begin here.
 
