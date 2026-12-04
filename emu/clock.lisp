@@ -19,8 +19,7 @@
 (defconstant +clock-level+ 6)
 (defconstant +clock-block+ 5)
 (defconstant +clock-hz+ 60)
-(defconstant +clock-glance+ 1024
-  "Instructions between looks at the host's time while the processor runs.")
+;; +clock-glance+ is a shared constant in device.lisp.
 
 (defclass clock (device)
   ((interval :initarg :interval :initform nil :reader clock-interval

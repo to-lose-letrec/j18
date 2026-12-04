@@ -1169,10 +1169,11 @@ it, and the request drops."
     (is (= #o101 (read-word cpu #o10041)))))            ; still readable, nothing consumed by reading
 
 (test uart-overrun-before-the-take-sets-error-and-loses-the-character
-  (let ((cpu (uart-cpu '(#o101 #o102))))
+  (let ((cpu (uart-cpu '(#o101 #o102)))
+        (count (+ +clock-glance+ 2)))                   ; the receiver asks the host once a glance
     (write-word cpu #o10043 5)                          ; URBAUD: a character every five cycles
-    (load-words cpu #o1000 +nop+ +nop+ +nop+ +nop+ +nop+ +nop+ +nop+ +nop+ +nop+ +nop+ +nop+ +nop+)
-    (run cpu :budget 12)                                ; nobody takes it
+    (apply #'load-words cpu #o1000 (make-list count :initial-element +nop+))
+    (run cpu :budget count)                             ; nobody takes it
     (is (= 1 (ldb +csr-error+ (read-word cpu #o10040))))
     (is (= #o101 (read-word cpu #o10041)))              ; the first character stands, the second is gone
     (write-word cpu #o10042 0)                          ; the take clears READY and ERROR

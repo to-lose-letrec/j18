@@ -15,6 +15,10 @@
 (define-constant +csr-enable+ (byte 1 6))
 (define-constant +csr-level+  (byte 3 0))
 
+;; As this is relevant to both UART and clock, it is set here.
+(defconstant +clock-glance+ 1024
+  "Instructions between looks at the host's time while the processor runs.")
+
 (defclass device ()
   ((cpu :reader device-cpu :initarg :cpu)
    (block-number :reader device-block :initarg :block)

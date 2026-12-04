@@ -49,7 +49,8 @@
 ;;; Receiver.
 
 (defmethod device-reset ((rx uart-rx))
-  (setf (csr rx) +uart-level+ (buffer rx) 0)
+  (setf (csr rx) +uart-level+
+        (buffer rx) 0)
   (with-slots (divisor pending next-arrival) (uart rx)
     (setf divisor 0 pending nil next-arrival 0))
   (call-next-method))
@@ -69,8 +70,11 @@
 
 (defmethod device-poll ((rx uart-rx))
   (with-slots (input divisor pending next-arrival) (uart rx)
-    (let ((now (icount (device-cpu rx))))
-      (unless pending (setf pending (funcall input)))
+    (let* ((cpu (device-cpu rx))
+           (now (icount cpu)))
+      (when (or (not (eq (state cpu) :running))
+                (zerop (mod now +clock-glance+)))
+        (unless pending (setf pending (funcall input))))
       (when pending
         (cond ((zerop divisor)                           ; no timing: deliver when taken
                (unless (ready rx) (deliver rx)))
