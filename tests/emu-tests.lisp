@@ -130,6 +130,24 @@
         "4M words, the most a page number reaches")
     (signals error (make-instance 'j18-cpu :memory-words (1+ #o20000000)))))
 
+(test mode-resets-to-segments-and-keeps-two-bits
+  ;; APR word 8, MODE: bit 0 for the low half and bit 1 for the high. Both
+  ;; are clear at reset, so the machine comes up segmented; the other bits
+  ;; read zero; a reset by APR word 0 clears it with the rest.
+  (let* ((cpu (cpu-reset (make-instance 'j18-cpu)))
+         (apr (+ +io-base+ (* 16 +apr-block+))))
+    (is (= 0 (read-word cpu (+ apr 8))) "segments at reset")
+    (write-word cpu (+ apr 8) #o777777)
+    (is (= 3 (read-word cpu (+ apr 8))) "two bits and no more")
+    (write-word cpu (+ apr 8) 2)
+    (is (= 2 (read-word cpu (+ apr 8))) "the high half alone")
+    (is (= 2 (apr-mode cpu)))
+    (write-word cpu apr (ash 1 8))
+    (is (= 0 (read-word cpu (+ apr 8))) "the APR's reset clears it")
+    (setf (apr-mode cpu) 3)
+    (cpu-reset cpu)
+    (is (= 0 (apr-mode cpu)))))
+
 (test entry-into-nonexistent-memory-halts
   ;; ISP resets to 0 and its first push goes to 777777, which a small
   ;; machine does not have: an entry there halts with the stack code, as an

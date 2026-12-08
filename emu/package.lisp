@@ -3,7 +3,7 @@
   (:export #:j18-cpu #:with-cpu #:cpu-reset
            #:regs #:pc #:isp #:st #:memory
            #:state #:halt-code #:irq #:pi-enable #:isplim #:stack-crossed
-           #:lbase #:llim #:hbase #:hlim #:hprot #:fault-addr #:fault-kind
+           #:lbase #:llim #:hbase #:hlim #:hprot #:apr-mode #:fault-addr #:fault-kind
            #:icount #:memtop #:npages
            #:*xct-depth* #:*pxct-reads* #:*pxct-writes* #:*executed-address*
            #:+st-c+ #:+st-v+ #:+st-nd+ #:+st-t+ #:+st-u+ #:+st-pri+

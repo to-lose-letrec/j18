@@ -99,7 +99,9 @@
 ;;; 5 HLIM with the protect bit at 17, where a 17-bit limit leaves room.
 ;;; 6 MEMTOP, read-only: the address of the last word of natural memory,
 ;;; which the ROM reads at cold start in place of probing. 7 NPAGES,
-;;; read-only: the number of 512-word pages of physical memory. The APR has no
+;;; read-only: the number of 512-word pages of physical memory. 8 MODE: bit 0
+;;; for the low half and bit 1 for the high, clear for a segment and set for
+;;; a page map; the other bits read zero. The APR has no
 ;;; READY and no level: it never interrupts.
 
 (defconstant +apr-block+ 255)
@@ -123,6 +125,7 @@
       (5 (dpb (if (hprot cpu) 1 0) +apr-hprot+ (hlim cpu)))
       (6 (memtop cpu))
       (7 (npages cpu))
+      (8 (apr-mode cpu))
       (t 0))))
 
 (defmethod device-write ((apr apr) word value)
@@ -134,7 +137,8 @@
       (3 (setf (llim cpu) value))
       (4 (setf (hbase cpu) value))
       (5 (setf (hlim cpu) (ldb (byte 17 0) value)
-               (hprot cpu) (= 1 (ldb +apr-hprot+ value)))))))
+               (hprot cpu) (= 1 (ldb +apr-hprot+ value))))
+      (8 (setf (apr-mode cpu) (ldb (byte 2 0) value))))))
 
 (defmethod device-reset ((apr apr))
   nil)

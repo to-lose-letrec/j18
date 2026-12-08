@@ -41,6 +41,9 @@ raises the stack trap; any other entry beginning below it halts. 0 checks nothin
    (hbase :accessor hbase :initform 0 :type word)
    (hlim  :accessor hlim  :initform 0 :type word)
    (hprot :accessor hprot :initform nil :documentation "High segment write-protected.")
+   (apr-mode :accessor apr-mode :initform 0 :type (unsigned-byte 2)
+             :documentation "MODE, APR word 8: bit 0 for the low half of the user space and bit 1
+for the high, clear for a segment and set for a page map. Zero at reset.")
    (fault-addr :accessor fault-addr :initform 0 :type word
                :documentation "Virtual address of the last fault, or the executed address of a trap under XCT.")
    (fault-kind :accessor fault-kind :initform nil :type fault-kind)
@@ -91,12 +94,12 @@ address reaches with no map: 777777 on a machine of 256K words or more."
   `(with-accessors ((regs regs) (pc pc) (isp isp) (st st)
                     (state state) (halt-code halt-code)
                     (irq irq) (pi-enable pi-enable) (isplim isplim) (stack-crossed stack-crossed)
-                    (lbase lbase) (llim llim) (hbase hbase) (hlim hlim) (hprot hprot)
+                    (lbase lbase) (llim llim) (hbase hbase) (hlim hlim) (hprot hprot) (apr-mode apr-mode)
                     (fault-addr fault-addr) (fault-kind fault-kind)
                     (icount icount) (memory memory))
        ,cpu
      (declare (ignorable regs pc isp st state halt-code irq pi-enable isplim stack-crossed
-                         lbase llim hbase hlim hprot fault-addr fault-kind
+                         lbase llim hbase hlim hprot apr-mode fault-addr fault-kind
                          icount memory))
      ,@body))
 
@@ -126,7 +129,8 @@ the XCT; a memory fault records its own address as always.")
 
 (defmethod cpu-reset ((cpu j18-cpu))
   "Reset per the conventions: PC 0, ISP 0, ST all zero but PRI = 7 (exec mode,
-T clear, flags clear), running, no requests, no levels enabled, no segments,
+T clear, flags clear), running, no requests, no levels enabled, no segments
+and both halves in segment mode,
 no fault, counter zero. Registers and RAM undefined, rendered as zero."
   (with-cpu (cpu)
     (fill regs 0)
@@ -134,7 +138,7 @@ no fault, counter zero. Registers and RAM undefined, rendered as zero."
     (setf pc 0  isp 0  st (dpb 7 +st-pri+ 0)
           state :running  halt-code 0
           irq 0  pi-enable 0  isplim 0  stack-crossed nil
-          lbase 0  llim 0  hbase 0  hlim 0  hprot nil
+          lbase 0  llim 0  hbase 0  hlim 0  hprot nil  apr-mode 0
           fault-addr 0  fault-kind nil
           icount 0)
     (loop for device across (devices cpu) when device do (device-reset device)))
