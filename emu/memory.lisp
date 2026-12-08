@@ -17,7 +17,7 @@ and enters the vector: 60 illegal, 62 privileged, 64 bounds, 66 trace, 70 stack.
 (defun trap (cpu kind &optional address fault-kind)
   "Abandon the current instruction with a KIND trap. A memory fault also
 records the virtual ADDRESS and the FAULT-KIND (:fetch, :read, :write,
-:protected or :nonexistent) in APR for the handler; the instruction is not
+:protected, :nonexistent or :bad-map) in APR for the handler; the instruction is not
 restartable."
   (cond (fault-kind
          (setf (fault-addr cpu) address
@@ -42,33 +42,51 @@ is never PXCT'd; the instruction itself is the kernel's."
       (and (eq access :read)  *pxct-reads*)
       (and (eq access :write) *pxct-writes*)))
 
+;;; The I/O page, 10000-17777, is routed after translation, so a user
+;;; program reaches a device only through a segment or a page the kernel mapped.
+(defconstant +io-base+  #o10000)
+(defconstant +io-limit+ #o20000)
+
+(defun io-page-p (physical)
+  (<= +io-base+ physical (1- +io-limit+)))
+
 ;;; A page-map entry, one word: V at bit 17, W at 16, S at 15 for the
 ;;; system, 14 and 13 zero, the physical page number in 12-0.
-(define-constant +entry-valid+ (byte 1 17))
-(define-constant +entry-page+  (byte 13 0))
-
-(defun map-entry (cpu address)
-  "The word of a page map at physical ADDRESS. The processor reads the map
-where it lies, in memory; a word the machine lacks reads as no page."
-  (if (< address (length (memory cpu)))
-      (aref (memory cpu) address)
-      0))
+(define-constant +entry-valid+    (byte 1 17))
+(define-constant +entry-writable+ (byte 1 16))
+(define-constant +entry-reserved+ (byte 2 13))
+(define-constant +entry-page+     (byte 13 0))
 
 (defun translate-paged (cpu address access base limit)
   "A paged half: BASE is the address of the half's map and LIMIT its length
 in pages. The page number is bits 16-9 of ADDRESS, so each half's map is
 indexed from zero; the entry's page number replaces the top three octal
-digits and the low three stand. A page at or past the length, or one whose
-entry is not valid, faults as a reference past a segment's limit does, with
-ACCESS as the kind. The result may be above natural memory."
-  (let ((page (ldb (byte 8 9) address)))
-    (if (>= page limit)
-        (trap cpu :bounds address access)
-        (let ((entry (map-entry cpu (+ base page))))
-          (if (zerop (ldb +entry-valid+ entry))
-              (trap cpu :bounds address access)
-              (+ (* (ldb +entry-page+ entry) +page-words+)
-                 (ldb (byte 9 0) address)))))))
+digits and the low three stand. The result may be above natural memory.
+
+The program's errors: a page at or past the length, or one whose entry is
+not valid, faults as a reference past a segment's limit does, with ACCESS
+as the kind, and a write to a page without W is :protected. The system's
+errors are :bad-map: the entry's word is not in natural memory, or is in
+the I/O page; or a valid entry has bit 14 or 13 set, or names a page the
+machine does not have. An entry that is not valid is looked at no further,
+so its other bits are the system's to use."
+  (let ((page (ldb (byte 8 9) address))
+        (at   (+ base (ldb (byte 8 9) address))))
+    (cond ((>= page limit)
+           (trap cpu :bounds address access))
+          ((or (> at (memtop cpu)) (io-page-p at))
+           (trap cpu :bounds address :bad-map))
+          (t
+           (let ((entry (aref (memory cpu) at)))
+             (cond ((zerop (ldb +entry-valid+ entry))
+                    (trap cpu :bounds address access))
+                   ((or (plusp (ldb +entry-reserved+ entry))
+                        (>= (ldb +entry-page+ entry) (npages cpu)))
+                    (trap cpu :bounds address :bad-map))
+                   ((and (eq access :write) (zerop (ldb +entry-writable+ entry)))
+                    (trap cpu :bounds address :protected))
+                   (t (+ (* (ldb +entry-page+ entry) +page-words+)
+                         (ldb (byte 9 0) address)))))))))
 
 (defun translate (cpu address access)
   "Virtual word ADDRESS to physical. Exec mode is the identity. In the user
@@ -93,14 +111,6 @@ base cannot reach the kernel. A limit of zero is no segment at all."
               ((> physical +word-mask+)
                (trap cpu :bounds address access))
               (t physical)))))
-
-;;; The I/O page, 10000-17777, is routed after translation, so a user
-;;; program reaches a device only through a segment the kernel mapped.
-(defconstant +io-base+  #o10000)
-(defconstant +io-limit+ #o20000)
-
-(defun io-page-p (physical)
-  (<= +io-base+ physical (1- +io-limit+)))
 
 (defun existing (cpu address physical)
   "PHYSICAL, if the machine has that word. A reference past the top of

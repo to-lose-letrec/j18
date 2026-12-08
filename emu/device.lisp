@@ -94,7 +94,7 @@
   (loop for device across (devices cpu) when device do (device-poll device)))
 
 ;;; APR, the top block, 17760. Word 0: the fault kind in bits 0-2 (0 none,
-;;; 1 fetch, 2 read, 3 write, 4 protected, 5 nonexistent); bit 8 written 1
+;;; 1 fetch, 2 read, 3 write, 4 protected, 5 nonexistent, 6 bad map); bit 8 written 1
 ;;; resets the machine. Word 1: the fault address. 2 LBASE, 3 LLIM, 4 HBASE,
 ;;; 5 HLIM with the protect bit at 17, where a 17-bit limit leaves room.
 ;;; 6 MEMTOP, read-only: the address of the last word of natural memory,
@@ -109,7 +109,7 @@
 (define-constant +apr-reset+ (byte 1 8))
 (define-constant +apr-hprot+ (byte 1 17))
 
-(defparameter +fault-codes+ '((nil . 0) (:fetch . 1) (:read . 2) (:write . 3) (:protected . 4) (:nonexistent . 5)))
+(defparameter +fault-codes+ '((nil . 0) (:fetch . 1) (:read . 2) (:write . 3) (:protected . 4) (:nonexistent . 5) (:bad-map . 6)))
 
 (defclass apr (device) ()
   (:default-initargs :block +apr-block+))

@@ -216,6 +216,68 @@ page 2 has no entry and page 3 is page 22. High page 400 is physical page
     (signals machine-trap (read-word cpu 0))
     (is (eq :read (fault-kind cpu)) "a length of zero is no half at all")))
 
+(test a-page-without-w-refuses-writes
+  ;; W, bit 16 of the entry: clear, the page reads and fetches but a write
+  ;; is a protected fault, kind 4, as for a protected high segment.
+  (let ((cpu (paged-cpu))
+        (apr (+ +io-base+ (* 16 +apr-block+))))
+    (setf (aref (memory cpu) #o3000) #o400021
+          (aref (memory cpu) #o21005) #o77)
+    (is (= #o77 (read-word cpu 5)))
+    (is (= #o77 (read-word cpu 5 :fetch)))
+    (signals machine-trap (write-word cpu 5 1))
+    (is (eq :protected (fault-kind cpu)))
+    (is (= 5 (fault-addr cpu)))
+    (is (= #o77 (aref (memory cpu) #o21005)) "nothing was stored")
+    (setf (st cpu) (dpb 0 +st-u+ (st cpu)))
+    (is (= 4 (read-word cpu apr)) "kind 4 in APR word 0")
+    (setf (st cpu) (dpb 1 +st-u+ (st cpu)))
+    (write-word cpu #o001005 1)
+    (is (= 1 (aref (memory cpu) #o2001005)) "the next page has W and takes the store")))
+
+(test a-bad-map-is-the-systems-error
+  ;; Kind 6, bad map: a valid entry with bit 14 or 13 set, or naming a page
+  ;; the machine does not have; or a map that is not in natural memory. The
+  ;; kernel made the map, so the mistake is the kernel's, and the kind says
+  ;; so where a missing page would blame the program.
+  (let ((cpu (paged-cpu))
+        (apr (+ +io-base+ (* 16 +apr-block+))))
+    (flet ((bad (entry why)
+             (setf (aref (memory cpu) #o3000) entry)
+             (signals machine-trap (read-word cpu #o17))
+             (is (eq :bad-map (fault-kind cpu)) why)
+             (is (= #o17 (fault-addr cpu)))))
+      (bad #o620021 "bit 13 set")
+      (bad #o640021 "bit 14 set")
+      (bad #o604000 "page 4000 on a machine of 4000 pages"))
+    (setf (st cpu) (dpb 0 +st-u+ (st cpu)))
+    (is (= 6 (read-word cpu apr)) "kind 6 in APR word 0")
+    (setf (st cpu) (dpb 1 +st-u+ (st cpu)))
+    ;; An entry that is not valid is looked at no further: its other bits
+    ;; are the system's, and the fault is the program's.
+    (setf (aref (memory cpu) #o3000) #o377777)
+    (signals machine-trap (read-word cpu #o17))
+    (is (eq :read (fault-kind cpu)) "not valid, whatever else it holds")
+    ;; The system's bit 15 is ignored.
+    (setf (aref (memory cpu) #o3000) #o700021 (aref (memory cpu) #o21017) #o65)
+    (is (= #o65 (read-word cpu #o17)) "bit 15 is the system's")
+    ;; A map in the I/O page, or running off the top of natural memory.
+    (setf (lbase cpu) #o17760)
+    (signals machine-trap (read-word cpu #o17))
+    (is (eq :bad-map (fault-kind cpu)) "a map in the I/O page")
+    (setf (lbase cpu) #o777777 (llim cpu) 4)
+    (signals machine-trap (read-word cpu #o1017))
+    (is (eq :bad-map (fault-kind cpu)) "a map that runs past 777777")
+    (is (= #o1017 (fault-addr cpu)))
+    (setf (aref (memory cpu) #o777777) #o600021)
+    (is (= #o65 (read-word cpu #o17)) "though its last word inside is good"))
+  ;; On a small machine the map may not lie past the top of memory.
+  (let ((cpu (cpu-reset (make-instance 'j18-cpu :rom nil :memory-words #o200000))))
+    (with-cpu (cpu)
+      (setf st (dpb 1 +st-u+ st) apr-mode 1 lbase #o200000 llim 1))
+    (signals machine-trap (read-word cpu 0))
+    (is (eq :bad-map (fault-kind cpu)) "a map past the top of a 64K machine")))
+
 (test exec-mode-ignores-the-maps
   ;; MODE changes nothing for exec mode, which is unmapped: an address is
   ;; its own physical address whatever the maps say.

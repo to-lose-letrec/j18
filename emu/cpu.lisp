@@ -7,7 +7,7 @@
 
 (deftype cpu-state () '(member :running :halted :waiting))
 (deftype level-mask () '(unsigned-byte 8))   ; bit n = level n, 1-7; bit 0 unused
-(deftype fault-kind () '(member nil :fetch :read :write :protected :nonexistent))
+(deftype fault-kind () '(member nil :fetch :read :write :protected :nonexistent :bad-map))
 
 (defclass j18-cpu ()
   (;; Registers.
