@@ -313,6 +313,81 @@ page 2 has no entry and page 3 is page 22. High page 400 is physical page
       (is (= #o20050 (reg (movea-paged 1 #o50 #'mixed) 0)) "a segment gives the address")
       (is (= #o600030 (reg (movea-paged 1 #o400007 #'mixed) 0)) "a paged half the entry"))))
 
+(test each-half-is-a-segment-or-a-map-by-its-own-bit
+  ;; MODE bit 0 is the low half and bit 1 the high. With one set and the
+  ;; other clear, a process has a paged half beside a word-exact segment.
+  (let ((cpu (paged-cpu)))                  ; low paged, high a segment of 20 words at 40000
+    (with-cpu (cpu)
+      (setf apr-mode 1 hbase #o40000 hlim #o20 hprot nil
+            (aref memory #o2001456) #o222
+            (aref memory #o40017) #o333))
+    (is (= #o222 (read-word cpu #o001456)) "the low half goes through its map")
+    (is (= #o333 (read-word cpu #o400017)) "the high half is base plus offset")
+    (write-word cpu #o400000 #o444)
+    (is (= #o444 (aref (memory cpu) #o40000)))
+    (signals machine-trap (read-word cpu #o400020))
+    (is (eq :read (fault-kind cpu)) "one word past the segment's limit, not a page past")
+    (signals machine-trap (read-word cpu #o002000))
+    (is (eq :read (fault-kind cpu)) "and the low half still lacks its page 2")
+    (setf (hprot cpu) t)
+    (signals machine-trap (write-word cpu #o400000 1))
+    (is (eq :protected (fault-kind cpu)) "the segment's protect bit holds for a segment"))
+  (let ((cpu (paged-cpu)))                  ; low a segment of 100 words at 50000, high paged
+    (with-cpu (cpu)
+      (setf apr-mode 2 lbase #o50000 llim #o100 hprot t
+            (aref memory #o50077) #o555
+            (aref memory #o30007) #o666))
+    (is (= #o555 (read-word cpu #o77)) "the low half is base plus offset")
+    (signals machine-trap (read-word cpu #o100))
+    (is (eq :read (fault-kind cpu)))
+    (is (= #o666 (read-word cpu #o400007)) "the high half goes through its map")
+    (write-word cpu #o400007 #o777)
+    (is (= #o777 (aref (memory cpu) #o30007))
+        "HLIM's protect bit means nothing to a paged half: the entry has W")))
+
+(test blt-under-pxct-copies-between-two-maps
+  ;; How a kernel copies from one process to another: the low half pointed
+  ;; at the source's map, the high half at the destination's, and one BLT
+  ;; under PXCT with both bits. Here the copy crosses a page boundary on
+  ;; each side, into and out of pages above natural memory that exec mode
+  ;; has no address for.
+  (flet ((copy (from to end &optional (setup #'identity))
+           (let ((cpu (paged-cpu)))
+             (setf (st cpu) (dpb 0 +st-u+ (st cpu)) (pc cpu) #o1000)
+             (set-pair cpu 0 from to)
+             (setf (reg cpu 2) end)
+             (setf (aref (memory cpu) #o21776) 11 (aref (memory cpu) #o21777) 12
+                   (aref (memory cpu) #o2001000) 13 (aref (memory cpu) #o2001001) 14)
+             (funcall setup cpu)
+             (load-words cpu #o1000 (w #o70 0 3 7 3) #o2000)   ; PXCT 3, 2000
+             (load-words cpu #o2000 (w #o42 0 1 2 0))          ; BLT R0, (R2)
+             (cycle cpu)
+             cpu)))
+    (let ((cpu (copy #o000776 #o400776 #o401001)))
+      (is (equal '(11 12 13 14)
+                 (list (aref (memory cpu) #o30776) (aref (memory cpu) #o30777)
+                       (aref (memory cpu) #o3777000) (aref (memory cpu) #o3777001))))
+      (is (equal '(#o001002 #o401002) (pair-of cpu 0)) "the pair holds virtual addresses")
+      (is (= #o1002 (pc cpu)))
+      (is (= 0 (aref (memory cpu) #o776)) "nothing went to the exec address of that number"))
+    ;; The destination runs off its map: the copy stops at the faulting
+    ;; word with the pair there, as a BLT past a segment's limit does.
+    (let ((cpu (copy #o000776 #o401776 #o402001)))
+      (is (= #o64 (pc cpu)) "the bounds slot")
+      (is (eq :write (fault-kind cpu)))
+      (is (= #o402000 (fault-addr cpu)))
+      (is (equal '(11 12) (list (aref (memory cpu) #o3777776) (aref (memory cpu) #o3777777)))
+          "the words before the fault were copied")
+      (is (equal '(#o001000 #o402000) (pair-of cpu 0))))
+    ;; A segmented source and a paged destination, one of each kind.
+    (let ((cpu (copy #o10 #o400776 #o401001
+                     (lambda (cpu)
+                       (setf (apr-mode cpu) 2 (lbase cpu) #o50000 (llim cpu) #o100)
+                       (load-words cpu #o50010 21 22 23 24)))))
+      (is (equal '(21 22 23 24)
+                 (list (aref (memory cpu) #o30776) (aref (memory cpu) #o30777)
+                       (aref (memory cpu) #o3777000) (aref (memory cpu) #o3777001)))))))
+
 (test exec-mode-ignores-the-maps
   ;; MODE changes nothing for exec mode, which is unmapped: an address is
   ;; its own physical address whatever the maps say.
