@@ -20,11 +20,12 @@
     (if (= aux 5)
         ;; MOVEA wants an address, exactly as a jump does: mode 0 and
         ;; immediate trap for having none. Under PXCT it is the KL10's
-        ;; MAP: the physical address, checked as a write if the write bit
-        ;; is on and as a read otherwise.
+        ;; MAP: the physical address for a segment and the map entry for a
+        ;; paged half, checked as a write if the write bit is on and as a
+        ;; read otherwise.
         (let ((address (target cpu word)))
-          (setf (reg cpu n) (cond (*pxct-writes* (translate cpu address :write))
-                                  (*pxct-reads*  (translate cpu address :read))
+          (setf (reg cpu n) (cond (*pxct-writes* (map-operand cpu address :write))
+                                  (*pxct-reads*  (map-operand cpu address :read))
                                   (t address))))
         (let* ((operand (evaluate-operand cpu word :word))
                (op (operand-value operand)))

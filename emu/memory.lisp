@@ -57,11 +57,10 @@ is never PXCT'd; the instruction itself is the kernel's."
 (define-constant +entry-reserved+ (byte 2 13))
 (define-constant +entry-page+     (byte 13 0))
 
-(defun translate-paged (cpu address access base limit)
-  "A paged half: BASE is the address of the half's map and LIMIT its length
-in pages. The page number is bits 16-9 of ADDRESS, so each half's map is
-indexed from zero; the entry's page number replaces the top three octal
-digits and the low three stand. The result may be above natural memory.
+(defun checked-entry (cpu address access base limit)
+  "The map entry for ADDRESS in a paged half, after every check: BASE is
+the address of the half's map and LIMIT its length in pages. The page
+number is bits 16-9 of ADDRESS, so each half's map is indexed from zero.
 
 The program's errors: a page at or past the length, or one whose entry is
 not valid, faults as a reference past a segment's limit does, with ACCESS
@@ -85,8 +84,28 @@ so its other bits are the system's to use."
                     (trap cpu :bounds address :bad-map))
                    ((and (eq access :write) (zerop (ldb +entry-writable+ entry)))
                     (trap cpu :bounds address :protected))
-                   (t (+ (* (ldb +entry-page+ entry) +page-words+)
-                         (ldb (byte 9 0) address)))))))))
+                   (t entry)))))))
+
+(defun translate-paged (cpu address access base limit)
+  "A paged half: the entry's page number replaces the top three octal
+digits of ADDRESS and the low three stand. The result may be above natural
+memory."
+  (+ (* (ldb +entry-page+ (checked-entry cpu address access base limit)) +page-words+)
+     (ldb (byte 9 0) address)))
+
+(defun map-operand (cpu address access)
+  "What MOVEA under PXCT yields, the KL10's MAP. For a segment it is the
+physical address. For a paged half it is the map entry, flags and page
+number, since a physical address there may not fit a word; the offset is
+the low nine bits of ADDRESS, which the kernel has. Either way the checks
+of an ACCESS are made and may trap."
+  (let ((high (logbitp 17 address)))
+    (if (and (user-context-p cpu access)
+             (logbitp (if high 1 0) (apr-mode cpu)))
+        (checked-entry cpu address access
+                       (if high (hbase cpu) (lbase cpu))
+                       (if high (hlim cpu) (llim cpu)))
+        (translate cpu address access))))
 
 (defun translate (cpu address access)
   "Virtual word ADDRESS to physical. Exec mode is the identity. In the user

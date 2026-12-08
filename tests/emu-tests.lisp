@@ -278,6 +278,41 @@ page 2 has no entry and page 3 is page 22. High page 400 is physical page
     (signals machine-trap (read-word cpu 0))
     (is (eq :bad-map (fault-kind cpu)) "a map past the top of a 64K machine")))
 
+(test movea-under-pxct-is-the-entry-in-a-paged-half
+  ;; MAP in a paged half: the map entry, flags and page number, where a
+  ;; segment gives the physical address, which here might not fit a word.
+  ;; The checks of a read or a write are made first, as for a segment.
+  (flet ((movea-paged (aux r1 &optional (setup #'identity))
+           (let ((cpu (paged-cpu)))
+             (setf (st cpu) (dpb 0 +st-u+ (st cpu))
+                   (pc cpu) #o1000
+                   (reg cpu 1) r1)
+             (funcall setup cpu)
+             (load-words cpu #o1000 (w #o70 0 3 7 aux) #o2000)
+             (load-words cpu #o2000 (w #o10 0 1 1 5))
+             (cycle cpu)
+             cpu)))
+    (is (= #o602001 (reg (movea-paged 1 #o001456) 0)) "the entry for low page 1")
+    (is (= #o602001 (reg (movea-paged 2 #o001456) 0)) "checked as a write, and W is set")
+    (is (= #o603777 (reg (movea-paged 1 #o401000) 0)) "the high half")
+    (is (= #o1002 (pc (movea-paged 1 #o001456))) "continues after the PXCT")
+    (let ((cpu (movea-paged 1 #o002000)))               ; no page
+      (is (= #o64 (pc cpu)))
+      (is (= 0 (reg cpu 0)))
+      (is (eq :read (fault-kind cpu))))
+    (let ((cpu (movea-paged 2 #o000005                  ; a page without W
+                            (lambda (cpu) (setf (aref (memory cpu) #o3000) #o400021)))))
+      (is (= #o64 (pc cpu)))
+      (is (eq :protected (fault-kind cpu))))
+    (is (= #o400021 (reg (movea-paged 1 #o000005
+                                      (lambda (cpu) (setf (aref (memory cpu) #o3000) #o400021)))
+                         0))
+        "but a read of it gives the entry, W clear")
+    ;; The low half a segment and the high one paged: each answers in its own way.
+    (flet ((mixed (cpu) (setf (apr-mode cpu) 2 (lbase cpu) #o20000 (llim cpu) #o100)))
+      (is (= #o20050 (reg (movea-paged 1 #o50 #'mixed) 0)) "a segment gives the address")
+      (is (= #o600030 (reg (movea-paged 1 #o400007 #'mixed) 0)) "a paged half the entry"))))
+
 (test exec-mode-ignores-the-maps
   ;; MODE changes nothing for exec mode, which is unmapped: an address is
   ;; its own physical address whatever the maps say.
