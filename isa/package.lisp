@@ -1,6 +1,6 @@
 (defpackage #:j18/isa
   (:use #:cl)
-  (:export #:word #:+word-bits+ #:+word-mask+ #:+memory-words+ #:word+
+  (:export #:word #:+word-bits+ #:+word-mask+ #:+memory-words+ #:+page-words+ #:+physical-words+ #:word+
            #:+opcode-field+ #:+reg-field+ #:+mode-field+ #:+idx-field+ #:+aux-field+
            #:+mask-field+ #:+imm12-field+
            #:+low-byte+ #:+high-byte+ #:+pair-high+ #:+pair-low+

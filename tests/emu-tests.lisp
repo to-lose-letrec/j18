@@ -106,6 +106,30 @@
     (is (eq :nonexistent (fault-kind cpu)))
     (is (= #o10000 (fault-addr cpu)) "the virtual address, as for every fault")))
 
+(test memory-above-natural-memory
+  ;; A machine of 1M words: MEMTOP stays at the top of natural memory, the
+  ;; 256K words an address reaches, and APR word 7 counts every page. Both
+  ;; are read-only. Exec mode reaches all of natural memory and no more,
+  ;; having no address for the rest.
+  (flet ((apr (cpu word) (read-word cpu (+ +io-base+ (* 16 +apr-block+) word))))
+    (let ((cpu (cpu-reset (make-instance 'j18-cpu :memory-words #o4000000))))
+      (is (= #o4000000 (length (memory cpu))))
+      (is (= #o777777 (apr cpu 6)) "MEMTOP is the top of natural memory")
+      (is (= #o4000 (apr cpu 7)) "NPAGES counts all of it")
+      (write-word cpu (+ +io-base+ (* 16 +apr-block+) 7) 1)
+      (is (= #o4000 (apr cpu 7)) "NPAGES is read-only")
+      (write-word cpu #o777777 #o123456)
+      (is (= #o123456 (read-word cpu #o777777)) "the last natural word exists")
+      (is (= #o123456 (aref (memory cpu) #o777777)))
+      (is (= 0 (aref (memory cpu) #o1000000)) "and the word after it is not its neighbour"))
+    (is (= #o1000 (apr (cpu-reset (make-instance 'j18-cpu)) 7)) "256K words is 1000 pages")
+    (let ((cpu (cpu-reset (make-instance 'j18-cpu :memory-words #o200000))))
+      (is (= #o200 (apr cpu 7)) "64K words is 200 pages")
+      (is (= #o177777 (apr cpu 6))))
+    (is (= #o20000 (apr (cpu-reset (make-instance 'j18-cpu :memory-words #o20000000)) 7))
+        "4M words, the most a page number reaches")
+    (signals error (make-instance 'j18-cpu :memory-words (1+ #o20000000)))))
+
 (test entry-into-nonexistent-memory-halts
   ;; ISP resets to 0 and its first push goes to 777777, which a small
   ;; machine does not have: an entry there halts with the stack code, as an

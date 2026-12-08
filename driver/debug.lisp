@@ -271,7 +271,8 @@ Returns the machine."
       (setf (j18/emu:pc cpu) entry
             *m* cpu)
       (unless quiet
-        (format t "~A: ~D words at ~6,'0O, entry ~6,'0O~@[, ~D symbols~]~:[~;, memory to ~6,'0O~]~%"
+        (format t "~A: ~D words at ~6,'0O, entry ~6,'0O~@[, ~D symbols~]~:[~;, memory to ~6,'0O~]~:[~;, ~O pages~]~%"
                 image words origin entry (and sym-path (length *by-address*))
-                (< memory-words j18/isa:+memory-words+) (j18/emu:memtop cpu))))
+                (< memory-words j18/isa:+memory-words+) (j18/emu:memtop cpu)
+                (> memory-words j18/isa:+memory-words+) (j18/emu:npages cpu))))
     cpu))

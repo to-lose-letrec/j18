@@ -5,7 +5,9 @@
 
 (defconstant +word-bits+ 18)
 (defconstant +word-mask+ #o777777)
-(defconstant +memory-words+ (expt 2 18))   ; 256K words, the whole address space
+(defconstant +memory-words+ (expt 2 18))   ; 256K words, the whole address space: natural memory
+(defconstant +page-words+ 512)
+(defconstant +physical-words+ (expt 2 22)) ; 4M words, what a 13-bit page number reaches
 
 (deftype word () '(unsigned-byte 18))
 

@@ -97,8 +97,9 @@
 ;;; 1 fetch, 2 read, 3 write, 4 protected, 5 nonexistent); bit 8 written 1
 ;;; resets the machine. Word 1: the fault address. 2 LBASE, 3 LLIM, 4 HBASE,
 ;;; 5 HLIM with the protect bit at 17, where a 17-bit limit leaves room.
-;;; 6 MEMTOP, read-only: the address of the last word of physical memory,
-;;; which the ROM reads at cold start in place of probing. The APR has no
+;;; 6 MEMTOP, read-only: the address of the last word of natural memory,
+;;; which the ROM reads at cold start in place of probing. 7 NPAGES,
+;;; read-only: the number of 512-word pages of physical memory. The APR has no
 ;;; READY and no level: it never interrupts.
 
 (defconstant +apr-block+ 255)
@@ -121,6 +122,7 @@
       (4 (hbase cpu))
       (5 (dpb (if (hprot cpu) 1 0) +apr-hprot+ (hlim cpu)))
       (6 (memtop cpu))
+      (7 (npages cpu))
       (t 0))))
 
 (defmethod device-write ((apr apr) word value)

@@ -75,8 +75,10 @@ kernel. A limit of zero is no segment at all."
   "PHYSICAL, if the machine has that word. A reference past the top of
 memory traps as a bounds fault of kind :nonexistent, in exec mode too, as a
 PDP-11 bus timeout did; the ROM finds the top of memory in APR word 6
-rather than by probing, but a probe would work."
-  (if (> physical (memtop cpu))
+rather than by probing, but a probe would work. The test is against all of
+physical memory, not MEMTOP: a physical address above natural memory can
+only have come through a page map."
+  (if (>= physical (length (memory cpu)))
       (trap cpu :bounds address :nonexistent)
       physical))
 

@@ -58,22 +58,33 @@ and its data at low addresses.")
    (memory :accessor memory
            :type (simple-array word (*))
            :documentation "Physical memory. Its length is the machine's size: the full
-address space by default, less on a small machine (:memory-words at make-instance).")))
+address space by default, less on a small machine and up to 4M words on a
+large one (:memory-words at make-instance).")))
 
 (defmethod shared-initialize :after ((cpu j18-cpu) slots &key (memory-words +memory-words+))
   (declare (ignore slots))
-  "MEMORY-WORDS sizes physical memory: 2^18 for the full machine, 2^17 or
-2^16 for a small one. The ROM and the I/O page lie below any size worth
-having, so the map is the same; only the top of memory moves. (On
+  "MEMORY-WORDS sizes physical memory: 2^18 fills natural memory, the 256K
+words an 18-bit address reaches; 2^17 or 2^16 is a small machine; more, up
+to 2^22, is memory only a page map reaches. The ROM and the I/O page lie
+below any size worth having, so the map is the same; only the top of
+memory moves. (On
 SHARED-INITIALIZE, since emu/device.lisp owns the INITIALIZE-INSTANCE
 method that installs the processor devices.)"
+  (unless (<= 1 memory-words +physical-words+)
+    (error "memory of ~D words: a machine has at most ~D" memory-words +physical-words+))
   (setf (slot-value cpu 'memory)
         (make-array memory-words :element-type 'word :initial-element 0)))
 
 (declaim (inline memtop))
 (defun memtop (cpu)
-  "The address of the last word of physical memory: 777777 on a full machine."
-  (1- (length (memory cpu))))
+  "The address of the last word of natural memory, the memory an 18-bit
+address reaches with no map: 777777 on a machine of 256K words or more."
+  (1- (min (length (memory cpu)) +memory-words+)))
+
+(declaim (inline npages))
+(defun npages (cpu)
+  "The number of whole pages of physical memory, natural memory included."
+  (floor (length (memory cpu)) +page-words+))
 
 (defmacro with-cpu ((cpu) &body body)
   "Bind every accessor as a place: (with-cpu (cpu) (setf pc 0))."

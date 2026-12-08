@@ -125,7 +125,9 @@ image loads at the origin and starts at the entry from the `.sym` beside
 it, or from the options, octal. `--memory`
 sizes physical memory in words, `200000` for a 64K machine; a reference
 past the top traps as a nonexistent-memory fault, and APR word 6 holds the
-last address so a ROM can find the top without probing. A store into
+last address so a ROM can find the top without probing. A size above
+`1000000` is memory past the 256K words an address reaches; APR word 6
+stays at `777777` and word 7 counts all of it in 512-word pages. A store into
 either ROM bank, 0–7777 or 20000–27777, by an instruction or by disk DMA,
 is ignored without a trap, as the hardware's is; only the loader writes
 there. `--disk` puts

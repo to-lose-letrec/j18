@@ -21,7 +21,7 @@
 (defun parse-arguments (args)
   "A plist :image :sym :origin :entry :budget :divisor :tick :memory
 :interactive :wait :disk :latency :line-in :line-out; numbers are octal, as addresses are everywhere
-else; --memory is a size in words, 200000 for a 64K machine, and --latency the instructions the disk
+else; --memory is a size in words, 200000 for a 64K machine and 4000000 for 1M, and --latency the instructions the disk
 holds READY clear after a command. --line-in and --line-out name what the second UART reads and what
 it writes."
   (let (image sym origin entry budget divisor tick memory interactive wait disk latency line-in line-out)
