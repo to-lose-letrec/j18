@@ -1,6 +1,6 @@
 ;;;; emu/memory.lisp -- traps, address translation and the memory ports.
 ;;;; Source of truth: doc/design.md "Protection and privilege" (segments,
-;;;; what traps, faults not restartable) and "Interrupts and traps" (vectors).
+;;;; page maps, what traps, faults not restartable) and "Interrupts and traps" (vectors).
 
 (in-package #:j18/emu)
 
@@ -42,12 +42,41 @@ is never PXCT'd; the instruction itself is the kernel's."
       (and (eq access :read)  *pxct-reads*)
       (and (eq access :write) *pxct-writes*)))
 
+;;; A page-map entry, one word: V at bit 17, W at 16, S at 15 for the
+;;; system, 14 and 13 zero, the physical page number in 12-0.
+(define-constant +entry-valid+ (byte 1 17))
+(define-constant +entry-page+  (byte 13 0))
+
+(defun map-entry (cpu address)
+  "The word of a page map at physical ADDRESS. The processor reads the map
+where it lies, in memory; a word the machine lacks reads as no page."
+  (if (< address (length (memory cpu)))
+      (aref (memory cpu) address)
+      0))
+
+(defun translate-paged (cpu address access base limit)
+  "A paged half: BASE is the address of the half's map and LIMIT its length
+in pages. The page number is bits 16-9 of ADDRESS, so each half's map is
+indexed from zero; the entry's page number replaces the top three octal
+digits and the low three stand. A page at or past the length, or one whose
+entry is not valid, faults as a reference past a segment's limit does, with
+ACCESS as the kind. The result may be above natural memory."
+  (let ((page (ldb (byte 8 9) address)))
+    (if (>= page limit)
+        (trap cpu :bounds address access)
+        (let ((entry (map-entry cpu (+ base page))))
+          (if (zerop (ldb +entry-valid+ entry))
+              (trap cpu :bounds address access)
+              (+ (* (ldb +entry-page+ entry) +page-words+)
+                 (ldb (byte 9 0) address)))))))
+
 (defun translate (cpu address access)
   "Virtual word ADDRESS to physical. Exec mode is the identity. In the user
-context bit 17 picks the segment, the offset below it is checked against
-the limit and added to the base; a protected high segment refuses writes
-and the add may not carry out of 18 bits, so a bad base cannot reach the
-kernel. A limit of zero is no segment at all."
+context bit 17 picks the half, and the half's bit in MODE says whether its
+base and limit are a segment or a page map. For a segment the offset below
+bit 17 is checked against the limit and added to the base; a protected high
+segment refuses writes and the add may not carry out of 18 bits, so a bad
+base cannot reach the kernel. A limit of zero is no segment at all."
   (if (not (user-context-p cpu access))
       address
       (let* ((high   (logbitp 17 address))
@@ -55,7 +84,9 @@ kernel. A limit of zero is no segment at all."
              (base   (if high (hbase cpu) (lbase cpu)))
              (limit  (if high (hlim cpu) (llim cpu)))
              (physical (+ base offset)))
-        (cond ((>= offset limit)
+        (cond ((logbitp (if high 1 0) (apr-mode cpu))
+               (translate-paged cpu address access base limit))
+              ((>= offset limit)
                (trap cpu :bounds address access))
               ((and high (hprot cpu) (eq access :write))
                (trap cpu :bounds address :protected))

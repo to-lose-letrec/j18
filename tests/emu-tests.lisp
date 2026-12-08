@@ -148,6 +148,85 @@
     (cpu-reset cpu)
     (is (= 0 (apr-mode cpu)))))
 
+(defun paged-cpu ()
+  "A machine of 1M words in user mode with both halves paged. The low
+half's map is at 3000 and four pages long, the high half's at 3400 and two.
+Low page 0 is physical page 21, page 1 is page 2001, above natural memory,
+page 2 has no entry and page 3 is page 22. High page 400 is physical page
+30 and page 401 is page 3777, the machine's last."
+  (let ((cpu (cpu-reset (make-instance 'j18-cpu :rom nil :memory-words #o4000000))))
+    (with-cpu (cpu)
+      (setf st (dpb 1 +st-u+ st)
+            apr-mode 3
+            lbase #o3000 llim 4
+            hbase #o3400 hlim 2
+            (aref memory #o3000) #o600021
+            (aref memory #o3001) #o602001
+            (aref memory #o3002) 0
+            (aref memory #o3003) #o600022
+            (aref memory #o3400) #o600030
+            (aref memory #o3401) #o603777))
+    cpu))
+
+(test a-paged-half-translates-through-its-map
+  ;; The entry's page number replaces the top three octal digits of the
+  ;; address and the low three stand. A page may lie above natural memory,
+  ;; where exec mode has no address for it.
+  (let ((cpu (paged-cpu)))
+    (setf (aref (memory cpu) #o21456) #o111
+          (aref (memory cpu) #o2001456) #o222
+          (aref (memory cpu) #o30007) #o333)
+    (is (= #o111 (read-word cpu #o000456)) "low page 0 is physical page 21")
+    (is (= #o222 (read-word cpu #o001456)) "low page 1 is above natural memory")
+    (is (= #o333 (read-word cpu #o400007)) "the high half's map is indexed from zero")
+    (write-word cpu #o003777 #o444)
+    (is (= #o444 (aref (memory cpu) #o22777)) "a store goes where a fetch comes from")
+    (write-word cpu #o401777 #o555)
+    (is (= #o555 (aref (memory cpu) #o3777777)) "the last word of the machine")
+    (is (= #o222 (read-word cpu #o001456 :fetch)) "a fetch is translated as a read is")
+    ;; The map is in memory: a store to it changes the next reference.
+    (setf (aref (memory cpu) #o3000) #o600022)
+    (is (= #o444 (read-word cpu #o000777)) "the map is read on every reference"))
+  ;; The note's example: in 123456 the page is 123 and the offset 456.
+  (let ((cpu (paged-cpu)))
+    (setf (llim cpu) #o124
+          (aref (memory cpu) #o3123) #o601777
+          (aref (memory cpu) #o1777456) #o707)
+    (is (= #o707 (read-word cpu #o123456)))))
+
+(test a-missing-page-faults-as-a-limit-does
+  ;; Past the map's length, or an entry that is not valid: a bounds trap
+  ;; with the kind fetch, read or write and the virtual address, exactly as
+  ;; a reference past a segment's limit reports.
+  (let ((cpu (paged-cpu)))
+    (signals machine-trap (read-word cpu #o002005))
+    (is (eq :read (fault-kind cpu)) "an entry that is not valid")
+    (is (= #o002005 (fault-addr cpu)))
+    (signals machine-trap (write-word cpu #o002005 1))
+    (is (eq :write (fault-kind cpu)))
+    (signals machine-trap (read-word cpu #o002005 :fetch))
+    (is (eq :fetch (fault-kind cpu)))
+    (signals machine-trap (read-word cpu #o004000))
+    (is (eq :read (fault-kind cpu)) "the first page past the low map's length")
+    (is (= #o004000 (fault-addr cpu)))
+    (signals machine-trap (write-word cpu #o402000 1))
+    (is (eq :write (fault-kind cpu)) "and past the high map's")
+    (is (= #o402000 (fault-addr cpu)))
+    (setf (llim cpu) 0)
+    (signals machine-trap (read-word cpu 0))
+    (is (eq :read (fault-kind cpu)) "a length of zero is no half at all")))
+
+(test exec-mode-ignores-the-maps
+  ;; MODE changes nothing for exec mode, which is unmapped: an address is
+  ;; its own physical address whatever the maps say.
+  (let ((cpu (paged-cpu)))
+    (setf (st cpu) (dpb 0 +st-u+ (st cpu))
+          (aref (memory cpu) #o456) #o123
+          (aref (memory cpu) #o21456) #o111)
+    (is (= #o123 (read-word cpu #o456)))
+    (let ((*pxct-reads* t))
+      (is (= #o111 (read-word cpu #o456)) "but a PXCT read goes through the user's map"))))
+
 (test entry-into-nonexistent-memory-halts
   ;; ISP resets to 0 and its first push goes to 777777, which a small
   ;; machine does not have: an entry there halts with the stack code, as an
