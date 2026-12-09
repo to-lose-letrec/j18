@@ -388,6 +388,63 @@ page 2 has no entry and page 3 is page 22. High page 400 is physical page
                  (list (aref (memory cpu) #o30776) (aref (memory cpu) #o30777)
                        (aref (memory cpu) #o3777000) (aref (memory cpu) #o3777001)))))))
 
+(test pxct-steps-an-autoincremented-register
+  ;; A kernel's copy runs single instructions by PXCT, each standing
+  ;; elsewhere under a label. An operand such as (R2)+ must step its
+  ;; register as it would in place, and the reference must still go
+  ;; through the map.
+  (let ((cpu (paged-cpu))
+        (asm (assemble-string (format nil "~{~A~%~}"
+               '("	.ORG 1000"
+                 "	PXCT 1,SRCINC"
+                 "	PXCT 2,DSTINC"
+                 "	PXCT 1,DSTGET"
+                 "	HALT 0"
+                 "SRCINC:	MOVE R0,(R2)+"
+                 "DSTINC:	MOVEM R0,(R3)+"
+                 "DSTGET:	MOVE R1,(R3)")))))
+    (is (null (assembly-errors asm)))
+    (replace (memory cpu) (assembly-words asm) :start1 #o1000)
+    (setf (st cpu) (dpb 0 +st-u+ (st cpu)) (pc cpu) #o1000
+          (reg cpu 2) #o000776 (reg cpu 3) #o400776
+          (aref (memory cpu) #o776) #o77        ; what exec mode would have read
+          (aref (memory cpu) #o21776) #o11      ; low page 0 is physical page 21
+          (aref (memory cpu) #o30777) #o55)     ; high page 400 is physical page 30
+    (is (eq :halted (run cpu :budget 100)))
+    (is (= #o11 (reg cpu 0)) "the read went through the low map")
+    (is (= #o000777 (reg cpu 2)) "and R2 was stepped")
+    (is (= #o11 (aref (memory cpu) #o30776)) "the store went through the high map")
+    (is (= #o400777 (reg cpu 3)) "and R3 was stepped")
+    (is (= #o55 (reg cpu 1)) "the next read is of the word after")
+    (is (= 0 (aref (memory cpu) #o400776)) "nothing went to the exec address of that number")))
+
+(test blt-under-pxct-yields-to-an-interrupt-and-resumes-at-the-pxct
+  ;; The saved PC of a BLT that an interrupt stops is the PXCT that ran
+  ;; it, so the rest of the copy is mapped as the first part was.
+  (let ((cpu (paged-cpu)))
+    (setf (st cpu) 0 (pc cpu) #o1000 (isp cpu) #o700 (pi-enable cpu) #xff)
+    (set-pair cpu 0 #o000776 #o400776)
+    (setf (reg cpu 2) #o401000)
+    (setf (aref (memory cpu) #o21776) 11 (aref (memory cpu) #o21777) 12
+          (aref (memory cpu) #o2001000) 13)
+    (load-words cpu #o1000 (w #o70 0 3 7 3) #o2000 (halt 0))    ; PXCT 3, 2000
+    (load-words cpu #o2000 (w #o42 0 1 2 0))                    ; BLT R0, (R2)
+    (load-words cpu (level-slot 3) +rti+)
+    (setf (irq cpu) (ash 1 3))
+    (cycle cpu)                                         ; one word, then the interrupt
+    (is (= (level-slot 3) (pc cpu)))
+    (is (= #o1000 (aref (memory cpu) (isp cpu))) "the saved PC is the PXCT")
+    (is (equal '(#o000777 #o400777) (pair-of cpu 0)))
+    (is (= 11 (aref (memory cpu) #o30776)))
+    (setf (irq cpu) 0)
+    (cycle cpu)                                         ; RTI
+    (cycle cpu)                                         ; the PXCT again, from the pair
+    (is (equal '(11 12 13)
+               (list (aref (memory cpu) #o30776) (aref (memory cpu) #o30777)
+                     (aref (memory cpu) #o3777000))))
+    (is (equal '(#o001001 #o401001) (pair-of cpu 0)))
+    (is (= #o1002 (pc cpu)))))
+
 (test exec-mode-ignores-the-maps
   ;; MODE changes nothing for exec mode, which is unmapped: an address is
   ;; its own physical address whatever the maps say.
