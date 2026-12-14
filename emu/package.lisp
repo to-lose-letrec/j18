@@ -32,5 +32,5 @@
            #:+disk-block+ #:+disk-level+ #:+disk-present+ #:+block-words+ #:+block-octets+ #:+disk-errors+
            #:clock #:make-clock #:clock-interval #:clock-due-in
            #:+clock-block+ #:+clock-level+ #:+clock-hz+ #:+clock-glance+
-           #:net #:net-rx #:net-tx #:make-net #:net-address #:net-output #:net-latency
+           #:net #:net-rx #:net-tx #:make-net #:net-address #:net-input #:net-output #:net-latency #:receive-frame
            #:+net-block+ #:+net-level+ #:+net-accept+ #:+net-address+))

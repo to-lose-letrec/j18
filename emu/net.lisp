@@ -16,11 +16,12 @@
 ;;; non-zero with bit 17 clear given, the octets in the low 11 bits, and
 ;;; bit 17 set done, with bit 16 beside it when the frame went wrong.
 ;;;
-;;; OUTPUT is a function called with each frame sent, an octet vector as
-;;; it goes on the wire less the frame check. LATENCY is the instructions
-;;; a frame takes to send, 0 at once, as the disk's is.
-;;;
-;;; So far the transmitter sends and nothing arrives.
+;;; A frame here is an octet vector as it is on the wire less the frame
+;;; check. OUTPUT is a function called with each frame sent. INPUT is a
+;;; function returning the next frame that has arrived, or nil; the
+;;; receiver asks it once at each poll, so a burst reaches the ring a
+;;; frame at a time. LATENCY is the instructions a frame takes to send,
+;;; 0 at once, as the disk's is.
 
 (defconstant +net-block+ 8)
 (defconstant +net-level+ 3)
@@ -41,6 +42,7 @@
 (defclass net ()
   ((address :initarg :address :reader net-address
             :documentation "The device's own station address, six octets.")
+   (input :initarg :input :initform (constantly nil) :accessor net-input)
    (output :initarg :output :initform (constantly nil) :accessor net-output)
    (latency :initarg :latency :initform 0 :accessor net-latency)))
 
@@ -57,10 +59,10 @@
    (due :initform nil :documentation "The frame at the position has had its time.")
    (done-at :initform 0)))
 
-(defun make-net (cpu &key (address +net-address+) (output (constantly nil)) (latency 0)
-                          (block +net-block+))
+(defun make-net (cpu &key (address +net-address+) (input (constantly nil))
+                          (output (constantly nil)) (latency 0) (block +net-block+))
   "Install a receiver at BLOCK and a transmitter at BLOCK + 1; returns the net."
-  (let ((net (make-instance 'net :address address :output output :latency latency)))
+  (let ((net (make-instance 'net :address address :input input :output output :latency latency)))
     (install-device cpu (make-instance 'net-rx :cpu cpu :block block :net net))
     (install-device cpu (make-instance 'net-tx :cpu cpu :block (1+ block) :net net))
     net))
@@ -149,6 +151,75 @@
       ((2 3) (ring-write rx word value))
       ((7 8 9) (setf (aref station (- word 7)) (logand value +octet-pair+)))
       (otherwise nil))))                  ; the device's own words and 13-17: ignored
+
+(defun station-octets (rx)
+  (with-slots (station) rx
+    (loop for word across station
+          collect (ldb (byte 8 9) word)
+          collect (ldb (byte 8 0) word))))
+
+(defun accepted-p (rx frame)
+  "Is FRAME for this station, by its first six octets and the accept bits?"
+  (let ((accept (ldb +net-accept+ (csr rx))))
+    (or (logbitp 2 accept)                                    ; everything
+        (and (logbitp 1 accept) (oddp (aref frame 0)))        ; every group address, broadcast among them
+        (and (logbitp 0 accept)
+             (loop for i from 0 below 6 always (= #xff (aref frame i))))
+        (loop for i from 0 below 6
+              for octet in (station-octets rx)
+              always (= octet (aref frame i))))))
+
+(defun store-frame (cpu address frame octets)
+  "The first OCTETS octets of FRAME into the buffer at ADDRESS, bit 8 of
+each byte clear and the right half of an odd last word zero."
+  (loop with memory = (memory cpu)
+        for i from 0 below octets by 2
+        for a from address
+        unless (rom-p cpu a)
+          do (setf (aref memory a)
+                   (logior (ash (aref frame i) 9)
+                           (if (< (1+ i) octets) (aref frame (1+ i)) 0)))))
+
+(defun receive-frame (rx frame &key damaged)
+  "FRAME has arrived, DAMAGED if its check failed. A receiver that is off
+or stopped sees nothing. A damaged frame, a runt and one longer than a
+frame may be are dropped and counted in NRBAD; one not for this station
+is passed over; one with no descriptor given is dropped and counted in
+NRMISS. Otherwise it goes to the descriptor at the position, cut to the
+capacity given and marked failed if it was longer, and READY is set."
+  (with-slots (len pos miss bad) rx
+    (let* ((cpu (device-cpu rx))
+           (memory (memory cpu))
+           (length (length frame)))
+      (cond ((or (zerop len) (ring-faulted-p rx))
+             nil)
+            ((or damaged (not (<= +frame-least+ length +frame-most+)))
+             (setf bad (logand #o777777 (1+ bad))))
+            ((not (accepted-p rx frame))
+             nil)
+            ((not (ring-in-memory-p rx))
+             (ring-fault rx :ring-past-memtop)
+             (setf (ready rx) t))
+            (t
+             (when (>= pos len) (setf pos 0))       ; the ring was shortened under it
+             (let* ((descriptor (descriptor-address rx))
+                    (buffer (aref memory descriptor))
+                    (count (aref memory (1+ descriptor)))
+                    (capacity (ldb +descriptor-octets+ count))
+                    (octets (min length capacity)))
+               (cond ((or (zerop count) (= 1 (ldb +descriptor-done+ count)))
+                      (setf miss (logand #o777777 (1+ miss))))
+                     ((> (+ buffer (ceiling capacity 2) -1) (memtop cpu))
+                      (ring-fault rx :buffer-past-memtop)
+                      (setf (ready rx) t))
+                     (t
+                      (store-frame cpu buffer frame octets)
+                      (finish-descriptor rx octets :failed (> length capacity))
+                      (setf (ready rx) t)))))))))
+
+(defmethod device-poll ((rx net-rx))
+  (let ((frame (funcall (net-input (net rx)))))
+    (when frame (receive-frame rx frame))))
 
 ;;; Transmitter.
 

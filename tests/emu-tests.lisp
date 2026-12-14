@@ -2077,3 +2077,185 @@ A frame given with NXGO while the device is sending is not left behind."
     (is (equal (list (octets-from 0 60) (octets-from 10 60)) (funcall sent)))
     (is (= (ash 1 3) (irq cpu)))
     (is (= 0 (read-word cpu #o10224)))))
+
+;;; Receiving. The station in these tests is +net-address+, 02 4A 31 38 00 01.
+
+(defun rx-ring (cpu base length)
+  (write-word cpu #o10202 base)
+  (write-word cpu #o10203 length))
+
+(defun frame-to (destination &optional (length 60))
+  "A frame of LENGTH octets to DESTINATION, six octets, the rest counting up from 6."
+  (concatenate 'list destination (octets-from 6 (- length 6))))
+
+(defun arrive (cpu octets &rest keys)
+  (apply #'receive-frame (aref (devices cpu) +net-block+) (coerce octets 'vector) keys))
+
+(defun frame-words (octets)
+  "OCTETS as they lie in a buffer: two to a word, the first in the left half."
+  (loop for (left right) on octets by #'cddr
+        collect (logior (ash left 9) (or right 0))))
+
+(defun buffer-words (cpu address count)
+  (coerce (subseq (memory cpu) address (+ address count)) 'list))
+
+(defparameter +station+ (coerce +net-address+ 'list))
+(defparameter +broadcast+ '(#xff #xff #xff #xff #xff #xff))
+(defparameter +a-group+ '(#x01 #x00 #x5e #x00 #x00 #x01))
+(defparameter +another+ '(#x02 #x4a #x31 #x38 #x00 #x02))
+
+(test net-receives-a-frame-into-the-descriptor-at-the-position
+  "The count word takes the frame's length and bit 17. An octet is stored
+with bit 8 clear, and an odd frame leaves its last right half zero."
+  (let ((cpu (net-cpu))
+        (frame (frame-to +station+ 61)))
+    (fill (memory cpu) #o777777 :start #o42000 :end #o42100)
+    (rx-ring cpu #o40000 2)
+    (give cpu #o40000 0 #o42000 1514)
+    (give cpu #o40000 1 #o43000 1514)
+    (write-word cpu #o10200 (logior #o100 +net-level+))       ; enabled
+    (arrive cpu frame)
+    (is (= (logior +done+ 61) (count-word cpu #o40000 0)))
+    (is (equal (frame-words frame) (buffer-words cpu #o42000 31)))
+    (is (= #o777777 (aref (memory cpu) #o42037)))             ; the word after the frame untouched
+    (is (= 1 (read-word cpu #o10204)))                        ; NRPOS
+    (is (= (logior (ash 1 17) #o100 +net-level+) (read-word cpu #o10200)))
+    (is (= (ash 1 3) (irq cpu)))
+    (write-word cpu #o10201 0)                                ; NRTAKE
+    (is (= 0 (irq cpu)))
+    (arrive cpu (frame-to +station+ 60))
+    (is (= (logior +done+ 60) (count-word cpu #o40000 1)))
+    (is (= (ash 1 3) (irq cpu)))                              ; READY again
+    (is (= 0 (read-word cpu #o10204)))                        ; and round to the first
+    (is (= 0 (read-word cpu #o10206)))))
+
+(test net-accepts-by-the-station-address-and-the-three-bits
+  (flet ((taken-p (accept destination)
+           (let ((cpu (net-cpu)))
+             (rx-ring cpu #o40000 1)
+             (give cpu #o40000 0 #o42000 1514)
+             (write-word cpu #o10200 (logior accept +net-level+))
+             (arrive cpu (frame-to destination))
+             (prog1 (= 1 (ldb +csr-ready+ (read-word cpu #o10200)))
+               (is (= 0 (read-word cpu #o10206)))             ; a frame passed over is not a miss
+               (is (= 0 (read-word cpu #o10212)))))))
+    ;;                 station  another  broadcast  a group
+    (loop for (accept . expected) in '((#o0000 t nil nil nil)
+                                       (#o0200 t nil t   nil)       ; bit 7: broadcast
+                                       (#o0400 t nil t   t)         ; bit 8: every group, broadcast being one
+                                       (#o1000 t t   t   t))        ; bit 9: everything
+          do (is (equal expected
+                        (list (taken-p accept +station+) (taken-p accept +another+)
+                              (taken-p accept +broadcast+) (taken-p accept +a-group+)))))))
+
+(test net-matches-the-station-address-as-written
+  (let ((cpu (net-cpu)))
+    (rx-ring cpu #o40000 2)
+    (give cpu #o40000 0 #o42000 1514)
+    (loop for word in (frame-words +another+)
+          for a from #o10207
+          do (write-word cpu a word))
+    (arrive cpu (frame-to +station+))
+    (is (= 0 (ldb +csr-ready+ (read-word cpu #o10200))))
+    (arrive cpu (frame-to +another+))
+    (is (= (logior +done+ 60) (count-word cpu #o40000 0)))))
+
+(test net-receiver-is-off-until-its-ring-has-a-length
+  (let ((cpu (net-cpu)))
+    (give cpu 0 0 #o42000 1514)                               ; base 0, length 0
+    (arrive cpu (frame-to +station+))
+    (arrive cpu (frame-to +station+ 10))
+    (is (= +net-level+ (read-word cpu #o10200)))
+    (is (= 1514 (count-word cpu 0 0)))
+    (is (= 0 (read-word cpu #o10206)))
+    (is (= 0 (read-word cpu #o10212)))))
+
+(test net-counts-a-frame-with-no-descriptor-given
+  (let ((cpu (net-cpu)))
+    (rx-ring cpu #o40000 2)
+    (arrive cpu (frame-to +station+))                         ; the descriptor is empty
+    (is (= 1 (read-word cpu #o10206)))                        ; NRMISS
+    (is (= 0 (ldb +csr-ready+ (read-word cpu #o10200))))
+    (is (= 0 (read-word cpu #o10204)))                        ; it waits where it was
+    (give cpu #o40000 0 #o42000 1514)
+    (arrive cpu (frame-to +station+))
+    (give cpu #o40000 1 #o43000 1514)
+    (arrive cpu (frame-to +station+))
+    (arrive cpu (frame-to +station+))                         ; round to the first, which is done
+    (is (= 2 (read-word cpu #o10206)))
+    (arrive cpu (frame-to +another+))                         ; not ours: not a miss
+    (is (= 2 (read-word cpu #o10206)))))
+
+(test net-drops-and-counts-a-frame-that-is-not-one
+  "A runt, one over the most a frame may be, and one whose check failed.
+None reaches a descriptor, and none is the device's error."
+  (let ((cpu (net-cpu)))
+    (rx-ring cpu #o40000 1)
+    (give cpu #o40000 0 #o42000 1514)
+    (arrive cpu (frame-to +station+ 59))
+    (is (= 1 (read-word cpu #o10212)))                        ; NRBAD
+    (arrive cpu (frame-to +station+ 1515))
+    (is (= 2 (read-word cpu #o10212)))
+    (arrive cpu (frame-to +station+) :damaged t)
+    (is (= 3 (read-word cpu #o10212)))
+    (is (= +net-level+ (read-word cpu #o10200)))              ; no READY, no ERROR
+    (is (= 1514 (count-word cpu #o40000 0)))
+    (arrive cpu (frame-to +station+ 1514))
+    (is (= (logior +done+ 1514) (count-word cpu #o40000 0)))
+    (is (= 3 (read-word cpu #o10212)))))
+
+(test net-cuts-a-frame-to-the-capacity-given-and-marks-it-failed
+  (let ((cpu (net-cpu))
+        (frame (frame-to +station+ 100)))
+    (fill (memory cpu) #o777777 :start #o42000 :end #o42100)
+    (rx-ring cpu #o40000 1)
+    (give cpu #o40000 0 #o42000 64)
+    (arrive cpu frame)
+    (is (= (logior +done+ +fail+ 64) (count-word cpu #o40000 0)))
+    (is (equal (frame-words (subseq frame 0 64)) (buffer-words cpu #o42000 32)))
+    (is (= #o777777 (aref (memory cpu) #o42040)))             ; nothing past the capacity
+    (is (= 1 (ldb +csr-ready+ (read-word cpu #o10200))))
+    (is (= 0 (ldb +csr-error+ (read-word cpu #o10200))))))
+
+(test net-receiver-stops-on-a-ring-or-a-buffer-past-memtop
+  "ERROR and the error word say which, and READY is set so that the level
+is raised. Nothing more is received, or counted, until a base is written."
+  (let* ((cpu (net-cpu))
+         (top (memtop cpu)))
+    (write-word cpu #o10202 (- top 2))                        ; two descriptors do not fit
+    (write-word cpu #o10203 2)
+    (arrive cpu (frame-to +station+))
+    (is (= (logior (ash 1 17) (ash 1 16) +net-level+) (read-word cpu #o10200)))
+    (is (= 1 (read-word cpu #o10205)))                        ; NRERR
+    (rx-ring cpu #o40000 1)                                   ; a base clears ERROR; READY is NRTAKE's
+    (is (= (logior (ash 1 17) +net-level+) (read-word cpu #o10200)))
+    (write-word cpu #o10201 0)
+    (is (= 0 (read-word cpu #o10205)))
+    (give cpu #o40000 0 (- top 28) 60)                        ; thirty words from here pass the top
+    (arrive cpu (frame-to +station+))
+    (is (= (logior (ash 1 17) (ash 1 16) +net-level+) (read-word cpu #o10200)))
+    (is (= 2 (read-word cpu #o10205)))
+    (is (= 60 (count-word cpu #o40000 0)))                    ; as it was
+    (arrive cpu (frame-to +station+))                         ; stopped: not seen, not counted
+    (arrive cpu (frame-to +station+ 10))
+    (is (= 0 (read-word cpu #o10206)))
+    (is (= 0 (read-word cpu #o10212)))))
+
+(test net-receiver-asks-for-one-frame-at-each-poll
+  (let* ((cpu (fresh-cpu))
+         (waiting (list (coerce (frame-to +station+) 'vector)
+                        (coerce (frame-to +another+) 'vector)
+                        (coerce (frame-to +station+ 70) 'vector))))
+    (make-net cpu :input (lambda () (pop waiting)))
+    (rx-ring cpu #o40000 2)
+    (give cpu #o40000 0 #o42000 1514)
+    (give cpu #o40000 1 #o43000 1514)
+    (poll-devices cpu)
+    (is (= (logior +done+ 60) (count-word cpu #o40000 0)))
+    (is (= 1514 (count-word cpu #o40000 1)))
+    (poll-devices cpu)                                        ; the one for another station
+    (is (= 1514 (count-word cpu #o40000 1)))
+    (poll-devices cpu)
+    (is (= (logior +done+ 70) (count-word cpu #o40000 1)))
+    (poll-devices cpu)                                        ; nothing waiting
+    (is (= 0 (read-word cpu #o10206)))))
