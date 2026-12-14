@@ -2259,3 +2259,67 @@ is raised. Nothing more is received, or counted, until a base is written."
     (is (= (logior +done+ 70) (count-word cpu #o40000 1)))
     (poll-devices cpu)                                        ; nothing waiting
     (is (= 0 (read-word cpu #o10206)))))
+
+(test net-receive-end-to-end-by-interrupt
+  "A kernel waiting at PRI 0 with the receiver enabled at level 3. Its
+handler takes first and then walks the ring from its own place, counting
+each finished frame and giving the descriptor back. Two frames arrive
+before the take and are served in one entry. The third arrives during
+the walk, after the take, so READY is raised again: the walk reaches it
+anyway, and the second entry finds nothing to do and no frame is missed."
+  (let* ((cpu (fresh-cpu :st 0))
+         (asm (assemble-string (format nil "~{~A~%~}"
+                '("NRTAKE=10201"
+                  "NDCNT=1"
+                  "LINK=4"                    ; from a descriptor to the address of the next
+                  "DESC=3010"                 ; the handler's place in the ring
+                  "NGOT=3011"
+                  "NOCT=3012"
+                  "NENTRY=3013"
+                  "CAP=3014"
+                  "	.ORG 46"                  ; level 3
+                  "	JUMPA HAND"
+                  "	.ORG 1000"
+                  "LOOP:	WAIT"
+                  "	JRST LOOP"
+                  "HAND:	PUSH ISP,{R0,R1}"
+                  "	MOVEM R0,NRTAKE"          ; take first
+                  "	AOS NENTRY"
+                  "NEXT:	MOVE R1,DESC"
+                  "	SKIPL NDCNT(R1)"          ; done? bit 17 will be set if so
+                  "	 JRST OUT"
+                  "	MOVE R0,NDCNT(R1)"
+                  "	AND R0,#3777"
+                  "	ADDM R0,NOCT"
+                  "	AOS NGOT"
+                  "	MOVE R0,CAP"
+                  "	MOVEM R0,NDCNT(R1)"       ; give it back
+                  "	MOVE R0,LINK(R1)"
+                  "	MOVEM R0,DESC"
+                  "	JRST NEXT"
+                  "OUT:	POP ISP,{R0,R1,ST,PC}"))))
+         (early (list (coerce (frame-to +station+ 60) 'vector)
+                      (coerce (frame-to +station+ 70) 'vector)))
+         (late (coerce (frame-to +station+ 80) 'vector)))
+    (is (null (assembly-errors asm)) "~{~A~%~}" (assembly-error-strings asm))
+    (replace (memory cpu) (assembly-words asm) :start1 (assembly-origin asm))
+    (make-net cpu :input (lambda ()
+                           (cond (early (pop early))
+                                 ((and late (= 2 (aref (memory cpu) #o3011)))   ; NGOT: both served
+                                  (prog1 late (setf late nil))))))
+    (give cpu #o3000 0 #o42000 1514)
+    (give cpu #o3000 1 #o43000 1514)
+    (load-words cpu #o3004 #o3002 0 #o3000)                   ; the links
+    (load-words cpu #o3010 #o3000 0 0 0 1514)                 ; DESC, the three counts, CAP
+    (rx-ring cpu #o3000 2)
+    (write-word cpu #o10200 (logior #o100 +net-level+))       ; enabled
+    (setf (pc cpu) #o1000)
+    (is (eq :waiting (run cpu :budget 400)))
+    (is (= 3 (aref (memory cpu) #o3011)))                     ; frames
+    (is (= (+ 60 70 80) (aref (memory cpu) #o3012)))          ; octets
+    (is (= 2 (aref (memory cpu) #o3013)))                     ; entries
+    (is (= 1514 (count-word cpu #o3000 0)))                   ; both given back
+    (is (= 1514 (count-word cpu #o3000 1)))
+    (is (= 0 (read-word cpu #o10206)))                        ; NRMISS
+    (is (= 0 (irq cpu)))
+    (is (= (logior #o100 +net-level+) (read-word cpu #o10200)))))
