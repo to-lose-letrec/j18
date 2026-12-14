@@ -15,6 +15,7 @@
 (defvar *symbols* (make-hash-table :test 'equal) "Name -> address, from the .sym file.")
 (defvar *by-address* '() "(address . name) sorted ascending, for SYM.")
 (defvar *breakpoints* '() "Addresses PROCEED stops before executing.")
+(defvar *tap* nil "The host interface behind the machine's network device, when it has one.")
 
 ;;; Files.
 
@@ -239,7 +240,7 @@ an unhandled trap; the budget; Ctrl-C. Returns the reason and a detail."
 
 (defun boot (image &key sym origin entry (input *standard-input*) (output *standard-output*)
                          (divisor 0) (memory-words j18/isa:+memory-words+) disk (disk-latency 0)
-                         line-input line-output tick quiet)
+                         line-input line-output tick net quiet)
   "A fresh machine in *M* with IMAGE loaded at ORIGIN and PC at ENTRY, both
 defaulting from the .sym file beside the image when there is one, a
 UART on INPUT and OUTPUT with DIVISOR cycles per character, 0 for no
@@ -248,9 +249,10 @@ of which may be nil for nothing connected, the console key, pressed by a
 ^Z in INPUT, a disk controller with
 the image file DISK as its medium, or an empty drive, READY returning
 DISK-LATENCY instructions after a command, a clock ticking on the host's
-time, or every TICK instructions, and MEMORY-WORDS of physical memory,
-the whole address space unless a smaller machine is wanted.
-Returns the machine."
+time, or every TICK instructions, the network interface when NET names a
+TAP interface of the host's to carry its frames, and MEMORY-WORDS of
+physical memory, the whole address space unless a smaller machine is
+wanted. Returns the machine."
   (let* ((sym-path (or sym (probe-file (make-pathname :type "sym" :defaults image))))
          (table (if sym-path (read-symbols sym-path) (make-hash-table :test 'equal)))
          (origin (or origin (gethash ".ORIGIN" table) 0))
@@ -267,6 +269,14 @@ Returns the machine."
                            :output (or line-output (make-broadcast-stream)))
     (j18/emu:make-disk cpu :path disk :latency disk-latency)
     (j18/emu:make-clock cpu :interval tick)
+    (when *tap*
+      (j18/tap:close-tap *tap*)
+      (setf *tap* nil))
+    (when net
+      (let ((tap (j18/tap:open-tap net)))
+        (setf *tap* tap)
+        (j18/emu:make-net cpu :input (lambda () (j18/tap:tap-read tap))
+                              :output (lambda (frame) (j18/tap:tap-write tap frame)))))
     (let ((words (j18/emu:load-image cpu (read-octets image) :address origin)))
       (setf (j18/emu:pc cpu) entry
             *m* cpu)

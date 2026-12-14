@@ -687,3 +687,17 @@ drive start the Forth silently, and BOOT returns to a word that calls it."
                 (let ((out (funcall type-in "BOOT .S")))
                   (is (uiop:string-prefix-p "<0>  ok" out) "~:[no disk~;a plain disk~]: ~S" disk out))
                 (is (search "<2> 5 6" (funcall type-in ": T 5 BOOT 6 ; T .S")))))))))))
+
+(test j18-net-names-an-interface-and-a-bad-name-is-refused
+  "Only names that reach no interface are tried here: one that might be
+attached to is the host's business, and bin/j18tap's."
+  (is (equalp #(106 49 56 116 97 112 48 0 0 0 0 0 0 0 0 0 2 16)   ; "j18tap0", zeros, IFF_TAP and IFF_NO_PI
+              (subseq (j18/tap:interface-request "j18tap0") 0 18)))
+  (is (= 40 (length (j18/tap:interface-request "j18tap0"))))
+  (signals j18/tap:tap-error (j18/tap:interface-request "a-name-of-sixteen"))
+  (signals j18/tap:tap-error (j18/tap:interface-request ""))
+  (is (equalp #(1 2 3) (subseq (j18/tap:as-from-a-wire (coerce #(1 2 3) '(vector (unsigned-byte 8)))) 0 3)))
+  (is (= 60 (length (j18/tap:as-from-a-wire (make-array 42 :element-type '(unsigned-byte 8))))))   ; an ARP reply
+  (is (= 61 (length (j18/tap:as-from-a-wire (make-array 61 :element-type '(unsigned-byte 8))))))
+  (is (= 2 (quietly (j18/run:main (list "--net")))))                              ; needs a value
+  (is (= 2 (quietly (j18/run:main (list "--net" "a-name-of-sixteen" "rom/hello.img"))))))

@@ -1,0 +1,26 @@
+#!/bin/sh
+# j18tap [up|down] [name]: make, or remove, the TAP interface that
+# bin/j18 --net attaches to. Run it as root, through sudo; the interface
+# is owned by the user who ran sudo, so bin/j18 needs no privilege.
+# It lasts until a reboot.
+#
+# The host's end has the address in J18TAP_ADDR, 10.0.0.1/24 unless set.
+action=${1:-up}
+name=${2:-j18tap0}
+user=${SUDO_USER:-$(id -un)}
+address=${J18TAP_ADDR:-10.0.0.1/24}
+case $action in
+up)
+    ip tuntap add dev "$name" mode tap user "$user" &&
+    ip addr add "$address" dev "$name" &&
+    ip link set "$name" up &&
+    echo "$name is up for $user at $address"
+    ;;
+down)
+    ip tuntap del dev "$name" mode tap && echo "$name is gone"
+    ;;
+*)
+    echo "usage: j18tap [up|down] [name]" >&2
+    exit 2
+    ;;
+esac

@@ -66,7 +66,8 @@
 (asdf:defsystem #:j18/debug
   :description "REPL conveniences over the emulator: boot, proceed, step, breakpoints, peek, dis."
   :depends-on (#:j18/emu)
-  :components ((:file "driver/debug")))
+  :components ((:file "driver/tap")
+               (:file "driver/debug")))
 
 (asdf:defsystem #:j18/run
   :description "j18: the emulator from the command line."
