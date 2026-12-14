@@ -45,7 +45,8 @@
                (:file "emu/uart")
                (:file "emu/key")
                (:file "emu/disk")
-               (:file "emu/clock")))
+               (:file "emu/clock")
+               (:file "emu/net")))
 
 (asdf:defsystem #:j18/as
   :description "j18as: the assembler from the command line."

@@ -1845,3 +1845,78 @@ the banks are RAM."
       (is (= #o123456 (aref words +block-words+)))
       (is (= 0 (aref words (1+ +block-words+))))
       (is (= 1 (aref words 1))))))
+
+;;; The network interface.
+
+(defun net-cpu (&key (address +net-address+))
+  (let ((cpu (fresh-cpu)))
+    (values cpu (make-net cpu :address address))))
+
+(test net-resets-off-at-level-3
+  "The receiver is not ready and the transmitter is idle; both rings are
+empty, so nothing is received or sent until a driver sets them up."
+  (let ((cpu (net-cpu)))
+    (is (= +net-level+ (read-word cpu #o10200)))                        ; NRCSR: no READY, no accept bits
+    (is (= (logior (ash 1 17) +net-level+) (read-word cpu #o10220)))    ; NXCSR: READY
+    (is (= 3 +net-level+))
+    (loop for a in '(#o10201 #o10202 #o10203 #o10204 #o10205 #o10206 #o10212   ; NRTAKE to NRMISS, NRBAD
+                     #o10221 #o10222 #o10223 #o10224 #o10225)                  ; NXGO to NXERR
+          do (is (= 0 (read-word cpu a))))
+    (is (= 0 (irq cpu)))))
+
+(test net-station-address-is-three-words-in-frame-form
+  (let ((cpu (net-cpu :address #(#x02 #xab #x00 #xff #x12 #x34))))
+    (is (equal '(#o002253 #o000377 #o022064)
+               (loop for a from #o10207 to #o10211 collect (read-word cpu a))))
+    (write-word cpu #o10207 #o777777)                         ; an octet has no bit 8
+    (write-word cpu #o10211 #o001002)
+    (is (equal '(#o377377 #o000377 #o001002)
+               (loop for a from #o10207 to #o10211 collect (read-word cpu a))))
+    (write-word cpu #o17760 #o400)                            ; reset: the device's own again
+    (is (equal '(#o002253 #o000377 #o022064)
+               (loop for a from #o10207 to #o10211 collect (read-word cpu a))))))
+
+(test net-csr-takes-the-enable-the-level-and-the-accept-bits
+  (let ((cpu (net-cpu)))
+    (write-word cpu #o10200 #o777777)
+    (is (= #o1707 (read-word cpu #o10200)))                   ; 9-7 accept, 6 enable, 2-0 level; not READY, not ERROR
+    (write-word cpu #o10200 #o403)
+    (is (= #o403 (read-word cpu #o10200)))                    ; every group alone, level 3
+    (write-word cpu #o10220 #o777777)
+    (is (= (logior (ash 1 17) #o107) (read-word cpu #o10220)))  ; the transmitter has no accept bits
+    (write-word cpu #o17760 #o400)
+    (is (= +net-level+ (read-word cpu #o10200)))
+    (is (= (logior (ash 1 17) +net-level+) (read-word cpu #o10220)))))
+
+(test net-ring-registers-hold-a-base-and-a-length
+  "The position, the error word and the counts are the device's to write."
+  (let ((cpu (net-cpu)))
+    (write-word cpu #o10202 #o40000) (write-word cpu #o10203 #o20)
+    (write-word cpu #o10222 #o41000) (write-word cpu #o10223 #o4)
+    (is (equal '(#o40000 #o20) (list (read-word cpu #o10202) (read-word cpu #o10203))))
+    (is (equal '(#o41000 #o4) (list (read-word cpu #o10222) (read-word cpu #o10223))))
+    (loop for a in '(#o10204 #o10205 #o10206 #o10212 #o10224 #o10225)
+          do (write-word cpu a #o123)
+             (is (= 0 (read-word cpu a))))
+    (loop for a in '(#o10201 #o10221 #o10213 #o10217 #o10226 #o10237)   ; the go words and the unused ones
+          do (write-word cpu a #o123)
+             (is (= 0 (read-word cpu a))))
+    (write-word cpu #o17760 #o400)
+    (is (equal '(0 0 0 0) (list (read-word cpu #o10202) (read-word cpu #o10203)
+                                (read-word cpu #o10222) (read-word cpu #o10223))))))
+
+(test net-halves-request-level-3-and-take-drops-the-receiver
+  (let* ((cpu (net-cpu))
+         (rx (aref (devices cpu) +net-block+)))
+    (write-word cpu #o10220 (logior #o100 +net-level+))       ; the transmitter idle and enabled
+    (is (= (ash 1 3) (irq cpu)))
+    (write-word cpu #o10220 +net-level+)
+    (is (= 0 (irq cpu)))
+    (write-word cpu #o10200 (logior #o100 +net-level+))       ; the receiver enabled, nothing waiting
+    (is (= 0 (irq cpu)))
+    (setf (ready rx) t)                                       ; as a finished frame will
+    (is (= (ash 1 3) (irq cpu)))
+    (is (= 1 (ldb +csr-ready+ (read-word cpu #o10200))))
+    (write-word cpu #o10201 0)                                ; NRTAKE, whatever is written
+    (is (= 0 (irq cpu)))
+    (is (= (logior #o100 +net-level+) (read-word cpu #o10200)))))

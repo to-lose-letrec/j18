@@ -31,4 +31,6 @@
            #:disk #:make-disk #:disk-octets #:disk-path #:disk-read-only #:disk-latency #:disk-size
            #:+disk-block+ #:+disk-level+ #:+disk-present+ #:+block-words+ #:+block-octets+ #:+disk-errors+
            #:clock #:make-clock #:clock-interval #:clock-due-in
-           #:+clock-block+ #:+clock-level+ #:+clock-hz+ #:+clock-glance+))
+           #:+clock-block+ #:+clock-level+ #:+clock-hz+ #:+clock-glance+
+           #:net #:net-rx #:net-tx #:make-net #:net-address
+           #:+net-block+ #:+net-level+ #:+net-accept+ #:+net-address+))
