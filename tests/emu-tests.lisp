@@ -1848,9 +1848,36 @@ the banks are RAM."
 
 ;;; The network interface.
 
-(defun net-cpu (&key (address +net-address+))
-  (let ((cpu (fresh-cpu)))
-    (values cpu (make-net cpu :address address))))
+(defun net-cpu (&key (address +net-address+) (latency 0))
+  "A machine with the interface, the net, and a function giving the frames sent so far."
+  (let* ((cpu (fresh-cpu))
+         (sent '())
+         (net (make-net cpu :address address :latency latency
+                            :output (lambda (frame) (push (coerce frame 'list) sent)))))
+    (values cpu net (lambda () (reverse sent)))))
+
+(defun put-frame (cpu address octets)
+  "OCTETS into the buffer at ADDRESS, two to a word and the first in the left half."
+  (loop for (left right) on octets by #'cddr
+        for a from address
+        do (setf (aref (memory cpu) a) (logior (ash left 9) (or right 0)))))
+
+(defun give (cpu ring index buffer count)
+  (setf (aref (memory cpu) (+ ring (* 2 index))) buffer
+        (aref (memory cpu) (+ ring (* 2 index) 1)) count))
+
+(defun count-word (cpu ring index)
+  (aref (memory cpu) (+ ring (* 2 index) 1)))
+
+(defun tx-ring (cpu base length)
+  (write-word cpu #o10222 base)
+  (write-word cpu #o10223 length))
+
+(defun octets-from (start count)
+  (loop for i from start below (+ start count) collect (logand i #xff)))
+
+(defconstant +done+ (ash 1 17))
+(defconstant +fail+ (ash 1 16))
 
 (test net-resets-off-at-level-3
   "The receiver is not ready and the transmitter is idle; both rings are
@@ -1920,3 +1947,133 @@ empty, so nothing is received or sent until a driver sets them up."
     (write-word cpu #o10201 0)                                ; NRTAKE, whatever is written
     (is (= 0 (irq cpu)))
     (is (= (logior #o100 +net-level+) (read-word cpu #o10200)))))
+
+(test net-sends-a-frame-and-marks-its-descriptor-done
+  "Bit 8 of a byte is not part of the octet. The device stops at the next
+descriptor, which is empty, and stays ready."
+  (multiple-value-bind (cpu net sent) (net-cpu)
+    (declare (ignore net))
+    (let ((frame (octets-from 1 60)))
+      (put-frame cpu #o41000 frame)
+      (setf (aref (memory cpu) #o41000) (logior #o400400 (aref (memory cpu) #o41000)))
+      (tx-ring cpu #o40000 2)
+      (give cpu #o40000 0 #o41000 60)
+      (write-word cpu #o10221 1)                              ; NXGO
+      (is (equal (list frame) (funcall sent)))
+      (is (= (logior +done+ 60) (count-word cpu #o40000 0)))
+      (is (= #o41000 (aref (memory cpu) #o40000)))            ; the buffer word as given
+      (is (= 1 (read-word cpu #o10224)))                      ; NXPOS
+      (is (= (logior (ash 1 17) +net-level+) (read-word cpu #o10220)))
+      (is (= 0 (read-word cpu #o10221))))))                   ; NXGO reads 0
+
+(test net-pads-a-short-frame-with-zeros
+  (multiple-value-bind (cpu net sent) (net-cpu)
+    (declare (ignore net))
+    (put-frame cpu #o41000 (octets-from 1 21))                ; an odd count: the last word is half used
+    (setf (aref (memory cpu) #o41012) (logior #o123 (aref (memory cpu) #o41012)))   ; the half past the end
+    (tx-ring cpu #o40000 1)
+    (give cpu #o40000 0 #o41000 21)
+    (write-word cpu #o10221 1)
+    (is (equal (list (append (octets-from 1 21) (make-list 39 :initial-element 0))) (funcall sent)))
+    (is (= (logior +done+ 21) (count-word cpu #o40000 0)))))
+
+(test net-sends-until-a-descriptor-is-not-given-and-goes-round-the-ring
+  (multiple-value-bind (cpu net sent) (net-cpu)
+    (declare (ignore net))
+    (loop for i from 0 below 3
+          do (put-frame cpu (+ #o41000 (* i #o100)) (octets-from (* i 10) 60)))
+    (tx-ring cpu #o40000 3)
+    (give cpu #o40000 0 #o41000 60)
+    (give cpu #o40000 1 #o41100 60)
+    (write-word cpu #o10221 1)
+    (is (equal (list (octets-from 0 60) (octets-from 10 60)) (funcall sent)))
+    (is (= 2 (read-word cpu #o10224)))
+    (write-word cpu #o10221 1)                                ; nothing given: nothing more
+    (is (= 2 (length (funcall sent))))
+    (give cpu #o40000 2 #o41200 60)
+    (give cpu #o40000 0 #o41000 60)                           ; taken back and given again
+    (write-word cpu #o10221 1)
+    (is (equal (list (octets-from 20 60) (octets-from 0 60)) (cddr (funcall sent))))
+    (is (= 1 (read-word cpu #o10224)))                        ; stopped at 1, which is done
+    (loop for i from 0 below 3 do (give cpu #o40000 i (+ #o41000 (* i #o100)) 60))
+    (write-word cpu #o10221 1)                                ; a full ring is sent once round
+    (is (= 7 (length (funcall sent))))
+    (is (= 1 (read-word cpu #o10224)))))
+
+(test net-refuses-a-count-that-is-no-frame-and-goes-on
+  "Under a header or over the most a frame may be: done and failed,
+nothing sent, and the next descriptor is looked at."
+  (multiple-value-bind (cpu net sent) (net-cpu)
+    (declare (ignore net))
+    (put-frame cpu #o41000 (octets-from 0 60))
+    (tx-ring cpu #o40000 4)
+    (give cpu #o40000 0 #o41000 13)
+    (give cpu #o40000 1 #o41000 1515)
+    (give cpu #o40000 2 #o41000 14)
+    (give cpu #o40000 3 #o41000 1514)
+    (write-word cpu #o10221 1)
+    (is (= (logior +done+ +fail+ 13) (count-word cpu #o40000 0)))
+    (is (= (logior +done+ +fail+ 1515) (count-word cpu #o40000 1)))
+    (is (= (logior +done+ 14) (count-word cpu #o40000 2)))
+    (is (= (logior +done+ 1514) (count-word cpu #o40000 3)))
+    (is (equal '(60 1514) (mapcar #'length (funcall sent))))
+    (is (= 0 (ldb +csr-error+ (read-word cpu #o10220))))))    ; a bad frame is not the device's error
+
+(test net-transmitter-stops-on-a-ring-or-a-buffer-past-memtop
+  "ERROR and the error word say which. The descriptor is left as it was,
+and the device does nothing more until a base is written."
+  (multiple-value-bind (cpu net sent) (net-cpu)
+    (declare (ignore net))
+    (let ((top (memtop cpu)))
+      (write-word cpu #o10222 (- top 2))                      ; two descriptors do not fit
+      (write-word cpu #o10223 2)
+      (write-word cpu #o10221 1)
+      (is (= (logior (ash 1 17) (ash 1 16) +net-level+) (read-word cpu #o10220)))
+      (is (= 1 (read-word cpu #o10225)))
+      (tx-ring cpu #o40000 2)                                 ; a base clears it
+      (is (= (logior (ash 1 17) +net-level+) (read-word cpu #o10220)))
+      (is (= 0 (read-word cpu #o10225)))
+      (put-frame cpu #o41000 (octets-from 0 60))
+      (give cpu #o40000 0 #o41000 60)
+      (give cpu #o40000 1 (- top 28) 60)                      ; thirty words from here pass the top
+      (write-word cpu #o10221 1)
+      (is (= 1 (length (funcall sent))))                      ; the first went
+      (is (= 1 (ldb +csr-error+ (read-word cpu #o10220))))
+      (is (= 2 (read-word cpu #o10225)))
+      (is (= 60 (count-word cpu #o40000 1)))                  ; as it was
+      (is (= 1 (read-word cpu #o10224)))
+      (give cpu #o40000 1 #o41000 60)                         ; mended, but not yet cleared
+      (write-word cpu #o10221 1)
+      (is (= 1 (length (funcall sent))))
+      (write-word cpu #o10222 #o40000)                        ; cleared, and the position is 0 again
+      (is (= 0 (read-word cpu #o10224)))
+      (give cpu #o40000 0 #o41000 60)
+      (write-word cpu #o10221 1)
+      (is (= 3 (length (funcall sent)))))))
+
+(test net-transmitter-is-busy-for-a-frame-s-time-and-looks-again-when-told
+  "READY is clear while a frame goes and its return requests the level.
+A frame given with NXGO while the device is sending is not left behind."
+  (multiple-value-bind (cpu net sent) (net-cpu :latency 50)
+    (declare (ignore net))
+    (put-frame cpu #o41000 (octets-from 0 60))
+    (put-frame cpu #o41100 (octets-from 10 60))
+    (tx-ring cpu #o40000 2)
+    (write-word cpu #o10220 (logior #o100 +net-level+))       ; enabled
+    (is (= (ash 1 3) (irq cpu)))
+    (give cpu #o40000 0 #o41000 60)
+    (write-word cpu #o10221 1)
+    (is (= 0 (irq cpu)))                                      ; busy
+    (is (= 0 (ldb +csr-ready+ (read-word cpu #o10220))))
+    (is (null (funcall sent)))
+    (is (= 60 (count-word cpu #o40000 0)))                    ; not done until it has gone
+    (give cpu #o40000 1 #o41100 60)
+    (write-word cpu #o10221 1)                                ; while it is sending
+    (settle cpu)
+    (is (equal (list (octets-from 0 60)) (funcall sent)))
+    (is (= (logior +done+ 60) (count-word cpu #o40000 0)))
+    (is (= 0 (irq cpu)))                                      ; and on to the second
+    (settle cpu)
+    (is (equal (list (octets-from 0 60) (octets-from 10 60)) (funcall sent)))
+    (is (= (ash 1 3) (irq cpu)))
+    (is (= 0 (read-word cpu #o10224)))))

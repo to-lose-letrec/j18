@@ -12,19 +12,37 @@
 ;;; and clears ERROR. The station address is three words in a frame's own
 ;;; form, two octets to a word and the first in the left half.
 ;;;
-;;; So far the registers only: nothing is sent and nothing arrives.
+;;; A descriptor is a buffer's word address and a count word: 0 empty,
+;;; non-zero with bit 17 clear given, the octets in the low 11 bits, and
+;;; bit 17 set done, with bit 16 beside it when the frame went wrong.
+;;;
+;;; OUTPUT is a function called with each frame sent, an octet vector as
+;;; it goes on the wire less the frame check. LATENCY is the instructions
+;;; a frame takes to send, 0 at once, as the disk's is.
+;;;
+;;; So far the transmitter sends and nothing arrives.
 
 (defconstant +net-block+ 8)
 (defconstant +net-level+ 3)
 (define-constant +net-accept+ (byte 3 7))   ; 7 broadcast, 8 every group, 9 everything
 (define-constant +octet-pair+ #o377377)
+(define-constant +descriptor-done+   (byte 1 17))
+(define-constant +descriptor-fail+   (byte 1 16))
+(define-constant +descriptor-octets+ (byte 11 0))
+(defconstant +frame-header+ 14)
+(defconstant +frame-least+ 60)
+(defconstant +frame-most+ 1514)
+
+(defparameter +net-errors+ '((:ring-past-memtop . 1) (:buffer-past-memtop . 2)))
 
 (defparameter +net-address+ #(#x02 #x4a #x31 #x38 #x00 #x01)
   "The address a device has when it is given none: locally administered.")
 
 (defclass net ()
   ((address :initarg :address :reader net-address
-            :documentation "The device's own station address, six octets.")))
+            :documentation "The device's own station address, six octets.")
+   (output :initarg :output :initform (constantly nil) :accessor net-output)
+   (latency :initarg :latency :initform 0 :accessor net-latency)))
 
 (defclass net-ring (device)
   ((net :initarg :net :reader net)
@@ -34,11 +52,15 @@
   ((station :initform (make-array 3 :initial-element 0))
    (miss :initform 0) (bad :initform 0)))
 
-(defclass net-tx (net-ring) ())
+(defclass net-tx (net-ring)
+  ((left :initform 0 :documentation "Descriptors it may still look at before it stops.")
+   (due :initform nil :documentation "The frame at the position has had its time.")
+   (done-at :initform 0)))
 
-(defun make-net (cpu &key (address +net-address+) (block +net-block+))
+(defun make-net (cpu &key (address +net-address+) (output (constantly nil)) (latency 0)
+                          (block +net-block+))
   "Install a receiver at BLOCK and a transmitter at BLOCK + 1; returns the net."
-  (let ((net (make-instance 'net :address address)))
+  (let ((net (make-instance 'net :address address :output output :latency latency)))
     (install-device cpu (make-instance 'net-rx :cpu cpu :block block :net net))
     (install-device cpu (make-instance 'net-tx :cpu cpu :block (1+ block) :net net))
     net))
@@ -67,6 +89,37 @@
       (2 (setf base value  pos 0  err 0
                (ldb +csr-error+ (csr ring)) 0))
       (3 (setf len value)))))
+
+;;; A ring in memory. The device reads and writes physical memory as
+;;; memory, as the disk does, and leaves ROM as it is.
+
+(defun ring-fault (ring failure)
+  "The set-up is wrong: ERROR, and the error word says how."
+  (with-slots (err) ring
+    (setf err (cdr (assoc failure +net-errors+))
+          (ldb +csr-error+ (csr ring)) 1)))
+
+(defun ring-faulted-p (ring)
+  (= 1 (ldb +csr-error+ (csr ring))))
+
+(defun ring-in-memory-p (ring)
+  (with-slots (base len) ring
+    (<= (+ base (* 2 len) -1) (memtop (device-cpu ring)))))
+
+(defun descriptor-address (ring)
+  (with-slots (base pos) ring
+    (+ base (* 2 pos))))
+
+(defun finish-descriptor (ring octets &key failed)
+  "Mark the descriptor at the position done and move to the next."
+  (with-slots (len pos) ring
+    (let ((cpu (device-cpu ring))
+          (count-address (1+ (descriptor-address ring))))
+      (unless (rom-p cpu count-address)
+        (setf (aref (memory cpu) count-address)
+              (dpb (if failed 1 0) +descriptor-fail+
+                   (dpb 1 +descriptor-done+ octets)))))
+    (setf pos (mod (1+ pos) len))))
 
 ;;; Receiver.
 
@@ -101,7 +154,62 @@
 
 (defmethod device-reset ((tx net-tx))
   (setf (csr tx) (dpb 1 +csr-ready+ +net-level+))
+  (with-slots (left due) tx
+    (setf left 0 due nil))
   (call-next-method))
+
+(defun frame-octets (cpu address octets)
+  "The frame of OCTETS octets in the buffer at ADDRESS, bit 8 of each
+byte ignored, filled out with zeros to the least a frame may be."
+  (loop with memory = (memory cpu)
+        with frame = (make-array (max octets +frame-least+)
+                                 :element-type '(unsigned-byte 8) :initial-element 0)
+        for i from 0 below octets
+        for word = (aref memory (+ address (ash i -1)))
+        do (setf (aref frame i) (ldb (if (evenp i) (byte 8 9) (byte 8 0)) word))
+        finally (return frame)))
+
+(defun transmit (tx)
+  "Send from the position until a descriptor is not given, the set-up is
+found wrong, or a frame must wait out its time. READY is set when the
+device stops and clear while a frame waits. One look takes at most the
+whole ring once, so a ring that cannot be marked done is not sent forever."
+  (with-slots (net len pos left due done-at) tx
+    (loop with cpu = (device-cpu tx)
+          with memory = (memory cpu)
+          do (when (or (zerop left) (zerop len))
+               (return (setf (ready tx) t)))
+             (unless (ring-in-memory-p tx)
+               (ring-fault tx :ring-past-memtop)
+               (return (setf (ready tx) t)))
+             (when (>= pos len) (setf pos 0))       ; the ring was shortened under it
+             (let* ((descriptor (descriptor-address tx))
+                    (buffer (aref memory descriptor))
+                    (count (aref memory (1+ descriptor)))
+                    (octets (ldb +descriptor-octets+ count)))
+               (when (or (zerop count) (= 1 (ldb +descriptor-done+ count)))
+                 (return (setf (ready tx) t)))
+               (decf left)
+               (cond ((not (<= +frame-header+ octets +frame-most+))
+                      (finish-descriptor tx octets :failed t))
+                     ((> (+ buffer (ceiling octets 2) -1) (memtop cpu))
+                      (ring-fault tx :buffer-past-memtop)
+                      (return (setf (ready tx) t)))
+                     ((and (plusp (net-latency net)) (not due))
+                      (incf left)                    ; it is looked at again when its time is up
+                      (setf done-at (+ (icount cpu) (net-latency net))
+                            (ready tx) nil)
+                      (return))
+                     (t
+                      (setf due nil)
+                      (funcall (net-output net) (frame-octets cpu buffer octets))
+                      (finish-descriptor tx octets)))))))
+
+(defmethod device-poll ((tx net-tx))
+  (with-slots (due done-at) tx
+    (when (and (not (ready tx)) (>= (icount (device-cpu tx)) done-at))
+      (setf due t)
+      (transmit tx))))
 
 (defmethod device-read ((tx net-tx) word)
   (case word
@@ -112,5 +220,9 @@
 (defmethod device-write ((tx net-tx) word value)
   (case word
     (0 (call-next-method))
+    (1 (unless (ring-faulted-p tx)        ; NXGO, whatever is written; stopped until a base is written
+         (with-slots (len left) tx
+           (setf left len))               ; while it is sending, this is all: it looks once more
+         (when (ready tx) (transmit tx))))
     ((2 3) (ring-write tx word value))
-    (otherwise nil)))                     ; NXGO for now, the device's own words and 6-17: ignored
+    (otherwise nil)))                     ; the device's own words and 6-17: ignored
