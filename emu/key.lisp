@@ -28,7 +28,7 @@
 (defmethod device-write ((key console-key) word value)
   (case word
     (1 (setf (ready key) nil))           ; KYTAKE
-    (t (call-next-method))))
+    (otherwise (call-next-method))))
 
 (defun press-key (key)
   "The key goes down: READY, and the request if the key is enabled."

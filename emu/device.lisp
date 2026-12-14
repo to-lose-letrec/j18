@@ -35,6 +35,7 @@
   (if (zerop word) (csr device) 0))
 
 (defmethod device-write ((device device) word value)
+  "The CSR's enable and level. A store into any other word is ignored."
   (when (zerop word)
     (setf (ldb +csr-enable+ (csr device)) (ldb +csr-enable+ value)
           (ldb +csr-level+ (csr device))  (ldb +csr-level+ value))
@@ -126,7 +127,7 @@
       (6 (memtop cpu))
       (7 (npages cpu))
       (8 (apr-mode cpu))
-      (t 0))))
+      (otherwise 0))))
 
 (defmethod device-write ((apr apr) word value)
   (let ((cpu (device-cpu apr)))
@@ -138,7 +139,8 @@
       (4 (setf (hbase cpu) value))
       (5 (setf (hlim cpu) (ldb (byte 17 0) value)
                (hprot cpu) (= 1 (ldb +apr-hprot+ value))))
-      (8 (setf (apr-mode cpu) (ldb (byte 2 0) value))))))
+      (8 (setf (apr-mode cpu) (ldb (byte 2 0) value)))
+      (otherwise nil))))                  ; MEMTOP, NPAGES, 11-17: ignored
 
 (defmethod device-reset ((apr apr))
   nil)
@@ -157,14 +159,15 @@
       (0 (logior (pi-enable cpu) (ash (irq cpu) 10)))
       (1 (isp cpu))
       (2 (isplim cpu))
-      (t 0))))
+      (otherwise 0))))
 
 (defmethod device-write ((device pi-device) word value)
   (let ((cpu (device-cpu device)))
     (case word
       (0 (setf (pi-enable cpu) (logand value #xfe)))
       (1 (setf (isp cpu) value))
-      (2 (setf (isplim cpu) value)))))
+      (2 (setf (isplim cpu) value))
+      (otherwise nil))))                  ; 3-17: ignored
 
 (defmethod device-reset ((device pi-device))
   nil)

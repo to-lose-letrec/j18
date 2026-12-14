@@ -59,14 +59,14 @@
   (case word
     (1 (buffer rx))                       ; URBUF, any number of times
     (3 (divisor (uart rx)))               ; URBAUD
-    (t (call-next-method))))
+    (otherwise (call-next-method))))
 
 (defmethod device-write ((rx uart-rx) word value)
   (case word
     (2 (setf (ldb +csr-error+ (csr rx)) 0)   ; URTAKE: consume, READY and the request drop
        (setf (ready rx) nil))
     (3 (setf (divisor (uart rx)) value))
-    (t (call-next-method))))
+    (otherwise (call-next-method))))
 
 (defmethod device-poll ((rx uart-rx))
   (with-slots (input divisor pending next-arrival) (uart rx)
@@ -106,7 +106,7 @@
          (force-output output)
          (setf ready-at (+ (icount (device-cpu tx)) divisor))
          (setf (ready tx) nil)))
-    (t (call-next-method))))
+    (otherwise (call-next-method))))
 
 (defmethod device-poll ((tx uart-tx))
   (when (and (not (ready tx))

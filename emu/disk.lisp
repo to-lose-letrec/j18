@@ -64,7 +64,7 @@
       (5 dkcnt)
       (6 dkerr)
       (7 (disk-size disk))
-      (t 0))))                            ; DKCMD, the reserved word, 10-17
+      (otherwise 0))))                    ; DKCMD, the reserved word, 10-17
 
 (defmethod device-write ((disk disk) word value)
   (with-slots (dkblk dkaddr dkcnt pending done-at) disk
@@ -79,7 +79,8 @@
                        (ready disk) nil)))))
       (2 (setf dkblk value))
       (4 (setf dkaddr value))
-      (5 (setf dkcnt value)))))
+      (5 (setf dkcnt value))
+      (otherwise nil))))                  ; the reserved word, DKERR, DKSIZE, 10-17: ignored
 
 (defmethod device-poll ((disk disk))
   (with-slots (pending done-at) disk

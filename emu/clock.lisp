@@ -42,7 +42,7 @@
 (defmethod device-write ((clock clock) word value)
   (case word
     (1 (setf (ready clock) nil))         ; CKTAKE
-    (t (call-next-method))))
+    (otherwise (call-next-method))))
 
 (defun host-ticks (clock)
   "Ticks of the host's time since the epoch."
