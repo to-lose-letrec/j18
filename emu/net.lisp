@@ -45,7 +45,7 @@
 
 (defun address-words (address)
   "Six octets as three words in a frame's form."
-  (loop for i below 6 by 2
+  (loop for i from 0 below 6 by 2
         collect (logior (ash (aref address i) 9)
                         (aref address (1+ i)))))
 
