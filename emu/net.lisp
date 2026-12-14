@@ -18,10 +18,12 @@
 ;;;
 ;;; A frame here is an octet vector as it is on the wire less the frame
 ;;; check. OUTPUT is a function called with each frame sent. INPUT is a
-;;; function returning the next frame that has arrived, or nil; the
-;;; receiver asks it once at each poll, so a burst reaches the ring a
-;;; frame at a time. LATENCY is the instructions a frame takes to send,
-;;; 0 at once, as the disk's is.
+;;; function returning the next frame that has arrived, or nil. The
+;;; receiver asks it for one frame at a time, so a burst reaches the ring
+;;; as it would from a wire, and asks once every GLANCE instructions
+;;; while the processor runs, as the UART asks its host, and at every
+;;; poll while it waits. LATENCY is the instructions a frame takes to
+;;; send, 0 at once, as the disk's is.
 
 (defconstant +net-block+ 8)
 (defconstant +net-level+ 3)
@@ -44,7 +46,8 @@
             :documentation "The device's own station address, six octets.")
    (input :initarg :input :initform (constantly nil) :accessor net-input)
    (output :initarg :output :initform (constantly nil) :accessor net-output)
-   (latency :initarg :latency :initform 0 :accessor net-latency)))
+   (latency :initarg :latency :initform 0 :accessor net-latency)
+   (glance :initarg :glance :initform +clock-glance+ :accessor net-glance)))
 
 (defclass net-ring (device)
   ((net :initarg :net :reader net)
@@ -60,9 +63,11 @@
    (done-at :initform 0)))
 
 (defun make-net (cpu &key (address +net-address+) (input (constantly nil))
-                          (output (constantly nil)) (latency 0) (block +net-block+))
+                          (output (constantly nil)) (latency 0) (glance +clock-glance+)
+                          (block +net-block+))
   "Install a receiver at BLOCK and a transmitter at BLOCK + 1; returns the net."
-  (let ((net (make-instance 'net :address address :input input :output output :latency latency)))
+  (let ((net (make-instance 'net :address address :input input :output output
+                                 :latency latency :glance glance)))
     (install-device cpu (make-instance 'net-rx :cpu cpu :block block :net net))
     (install-device cpu (make-instance 'net-tx :cpu cpu :block (1+ block) :net net))
     net))
@@ -218,8 +223,12 @@ capacity given and marked failed if it was longer, and READY is set."
                       (setf (ready rx) t)))))))))
 
 (defmethod device-poll ((rx net-rx))
-  (let ((frame (funcall (net-input (net rx)))))
-    (when frame (receive-frame rx frame))))
+  (let ((cpu (device-cpu rx))
+        (net (net rx)))
+    (when (or (not (eq (state cpu) :running))
+              (zerop (mod (icount cpu) (net-glance net))))
+      (let ((frame (funcall (net-input net))))
+        (when frame (receive-frame rx frame))))))
 
 ;;; Transmitter.
 

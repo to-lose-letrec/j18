@@ -2242,6 +2242,7 @@ is raised. Nothing more is received, or counted, until a base is written."
     (is (= 0 (read-word cpu #o10212)))))
 
 (test net-receiver-asks-for-one-frame-at-each-poll
+  ;; The counter stands at 0 throughout, which is a glance.
   (let* ((cpu (fresh-cpu))
          (waiting (list (coerce (frame-to +station+) 'vector)
                         (coerce (frame-to +another+) 'vector)
@@ -2303,7 +2304,8 @@ anyway, and the second entry finds nothing to do and no frame is missed."
          (late (coerce (frame-to +station+ 80) 'vector)))
     (is (null (assembly-errors asm)) "~{~A~%~}" (assembly-error-strings asm))
     (replace (memory cpu) (assembly-words asm) :start1 (assembly-origin asm))
-    (make-net cpu :input (lambda ()
+    (make-net cpu :glance 1                                   ; asked at every poll, to time the third
+                  :input (lambda ()
                            (cond (early (pop early))
                                  ((and late (= 2 (aref (memory cpu) #o3011)))   ; NGOT: both served
                                   (prog1 late (setf late nil))))))
@@ -2323,3 +2325,18 @@ anyway, and the second entry finds nothing to do and no frame is missed."
     (is (= 0 (read-word cpu #o10206)))                        ; NRMISS
     (is (= 0 (irq cpu)))
     (is (= (logior #o100 +net-level+) (read-word cpu #o10200)))))
+
+(test net-receiver-asks-the-host-once-a-glance-and-at-every-poll-while-waiting
+  "A read of the host's interface at every instruction would cost more
+than the machine it serves."
+  (let* ((cpu (fresh-cpu))
+         (asked 0))
+    (make-net cpu :input (lambda () (incf asked) nil))
+    (loop repeat (* 2 +clock-glance+)                         ; 0 to twice a glance, less one
+          do (poll-devices cpu)
+             (incf (icount cpu)))
+    (is (= 2 asked))
+    (setf (state cpu) :waiting)                               ; the counter stands still, off a glance
+    (incf (icount cpu) 5)
+    (loop repeat 3 do (poll-devices cpu))
+    (is (= 5 asked))))
