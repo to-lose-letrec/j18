@@ -25,6 +25,25 @@ DKSIZE=10107
 CKCSR=10120
 CKTAKE=10121
 
+; Network device setup: the receiver
+NRCSR=10200	; READY at 17 = a finished frame waits, ERROR at 16
+NRTAKE=10201	; Written: drop READY
+NRBASE=10202	; The ring's first word
+NRLEN=10203	; Descriptors in the ring; 0 receives nothing
+NRPOS=10204	; The device's place in the ring, read-only
+NRERR=10205	; 1 ring, 2 buffer past MEMTOP, read-only
+NRMISS=10206	; Frames that found no descriptor, read-only
+NRADR=10207	; Station address, 10207-10211
+NRBAD=10212	; Bad checks and runts, read-only
+
+; Network device setup: the transmitter
+NXCSR=10220	; READY at 17 = nothing left to send, ERROR at 16
+NXGO=10221	; Written: look at the ring
+NXBASE=10222	; The ring's first word
+NXLEN=10223	; Descriptors in the ring
+NXPOS=10224	; The device's place in the ring, read-only
+NXERR=10225	; 1 ring, 2 buffer past MEMTOP, read-only
+
 ; The scratch page, at addresses the OS and DDT know
 ;
 ; The console table is the console, whoever owns it: RAM, so DDT or an

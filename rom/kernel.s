@@ -130,6 +130,9 @@ COLD:	MOVEA SCR1,ICONS	; The console table
 	MOVEA SCR3,DDTRL-1(SCR1)
 	BLT SCR1,(SCR3)
 
+; And one more thing to zero - the NRLEN register
+	SETZM NRLEN
+
 	SPL 0
 ; And here, we transition to threaded code so that BOOT can run ahead of QUIT.
 ; This handles the initial boot prompt if booting is possible, falling back
