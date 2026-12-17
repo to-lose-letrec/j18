@@ -993,6 +993,21 @@ The cost is up to eight stores and eight read-backs on each proceed and each ent
 
 The two live in separate source files and grow separately. The ROM build's Forth source names the spot with `.INCLUDE`, and neither file need know the other's internals. DDT starts at 20000, the start of the ROM's high bank (moved 2026-11-06 from 4400, where it shared the 4K ROM with the Forth), and has the bank's 4K words for its code and symbol table. Only COLD's TRAP vector and the console table name DDT's address, since the copy must run anywhere, and the assembler refuses to place a word where one already stands. Settled 2026-11-05. This brings `.INCLUDE` forward from deferred to needed for the ROM build.
 
+**Symbols and half-killing.** Planned 2026-12-16; not built, and DDT does not yet look a symbol up in either direction. The table and the three cells that find it are as settled 2026-11-06 (see the decision log). Three things are added to that.
+
+*Which symbols a program brings.* An assembly program brings what its `.SYMTAB` holds. A compiled program brings its exported names only: pcc marks them `.globl`, and a compiler's private names, which are long and collide at six characters, never enter the table.
+
+*Two ways to choose what typeout may use.* DDT must not print a value as the name of a bit or an offset that happens to equal it. A file chooses between two rules:
+
+- **By place, the default, as now.** Every label may be printed and every `=` symbol is half-killed: read on input, never printed. Nothing is marked. This suits a program that wants few names seen, where marking the rest one at a time would be tedious.
+- **By mark, which `.HKMARK` in the file asks for,** as `.STRICT` asks for six-character names. The two are separate: the ROM build is strict and keeps the rule by place. The rule is MIDAS's: doubling the character that defines a symbol half-kills it. `FOO=200` may be printed and `FOO==200` may not; `FOO:` is a label and `FOO::` a half-killed one. This is for a file that wants control symbol by symbol, where the rule by place is in the way: a device register written with `=` can then print as its name, and a loop's top written with `::` no longer wins the search for the nearest label below an address.
+
+MIDAS also has `.HKILL` followed by a list of names, and a setting that half-kills every label. Neither is planned. `.HKMARK` is named to sit beside `.HKILL`, which stays free for the list.
+
+*Nothing changes in the table or in DDT.* The table has two regions: the first sorted by value, for typeout, and the second, from the equates' cell, sorted by name and never printed. Under either rule the assembler puts each symbol in one region or the other, so a half-killed label goes with the half-killed equates, and a printable `=` symbol goes with the labels. DDT knows only the three cells.
+
+A file that changes to the rule by mark needs its offsets, masks and counts turned from `=` to `==`, or `DSTK=50` would have every 50 typed out as `DSTK`.
+
 ## Open questions
 
 - [x] Byte addressing: settled 2026-10-25 as B, with a one-word `char *` and byte data in the low 128K words of each process.
@@ -1016,6 +1031,7 @@ Not yet discussed: interrupts and traps, I/O, privilege modes.
 
 | Date | Decision |
 | --- | --- |
+| 2026-12-16 | Half-killing planned, not built (see DDT and the Forth). The default stays as it is, by place: labels print and every `=` symbol is half-killed. `.HKMARK` in a file asks for MIDAS's rule instead, where doubling the defining character half-kills: `=` prints and `==` does not, `:` is a label and `::` a half-killed one. Either way the assembler only chooses which of the table's two regions a symbol goes in, so the table's format and DDT are unchanged. A compiled program brings its exported names only. `.HKMARK` is apart from `.STRICT`, so a strict file may keep the rule by place, as the ROM does. |
 | 2026-12-16 | The ROM's cold start stores 0 in NRLEN, so that a cold start reached without a reset, by a jump to 0 from DDT, does not leave the network receiver writing frames through a ring that is no longer there. Minix's driver stops the device at a halt; this covers a system stopped by the console key, which never ran its shutdown. Tried: with the receiver armed NRLEN read 10, and after `0$G` it read 0. |
 | 2026-12-14 | The network interface built in the emulator, in steps each with its tests: the two blocks' registers, sending from the ring, receiving into it, a handler taking frames by interrupt, and a host TAP behind it by `bin/j18 --net`. Rules the code settled are written back into the section. A J18 program sent an ARP request over the TAP and took the host's reply from its ring. A TAP hands over short frames unpadded, so the adapter pads them and the device's runt rule stands. |
 | 2026-12-14 | “J18, Everywhere” brought up to date. The platform layer gains a fourth adapter, the network, two calls for whole frames; the devices' registers and the rings stay in the core. The tiers gain a top row for 4M words with paging. Said outright: the machine's shape is malleable by design, one architecture useful from Forth and DDT in tens of K words to 4M words with page maps, and a host that cannot offer all of it is a J18 that cannot do everything, not a failed one. |
