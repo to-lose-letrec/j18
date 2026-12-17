@@ -839,6 +839,36 @@ Three things ITS also has, each still to be decided here: a program may ask that
 - Bulk data moves by grant: the server receives a handle to the client's buffer and copies once, however many servers the request passes through.
 - Requests are coarse: a line, a block or a name lookup, never a character.
 
+**A short message is the frame.** Settled 2026-12-16. A trap is the hardware executing `PUSH ISP, {ST, PC}`, and one instruction more, `PUSH ISP, {R0..R6}`, completes a frame of nine words that reads like the register file (see Entry and exit, and the frame as a struct, under Registers and stacks). That frame is the caller's whole state, and its first six words are the message. Nothing else holds a short message at any time: there is no buffer and no message record.
+
+- **R0 names the channel and the operation,** one in each half: the operation in the left nine bits and the channel in the right, 1000 octal of each. The channel is on the right because at a call the operation is a constant and the channel a variable, so a caller loads the constant and adds the channel, with no shift.
+- **R1 to R5 are five words of data.** R6 is in the frame and is not message; it is the job's stack.
+- **Saving the caller costs nothing more.** While a job runs, ISP points into that job's own record, so the push puts the message where the job's state is kept.
+- **Delivery is a block move and a pop.** The receiver is waiting with its own frame in its own record. The kernel moves the six words from the sender's frame into the receiver's, points ISP at the receiver's frame, and executes `POP ISP, {R0..R6, ST, PC}`. The receiver wakes with the message in its registers.
+
+**Call, and reply-and-wait, are the basic pair.** Settled 2026-12-16, after L4. A client's *call* delivers its message and waits for the reply to it. A server's *reply and wait* delivers its reply to the caller and waits for the next request. Each is one trap, and each hands the processor straight to the other party with no pass through the scheduler. A round trip is two traps, where Minix's is three: the caller's, and the server's receive and its send apart. The plain forms, a send that expects no answer and a wait alone, exist for the cases that need them, and are not the path written by hand.
+
+**What each side sees.** A `TRAP` behaves as a subroutine call that another job answers.
+
+```
+        MOVE  R0,#READ*1000     ; the operation, in the left half
+        ADD   R0,CHAN           ; the channel, in the right half
+        MOVE  R1,BUF
+        MOVE  R2,COUNT
+        TRAP  CALL
+                                ; resumes here, with the reply in R0 to R5
+```
+
+The saved PC already points past the `TRAP`. The reply reaches the client because the kernel moves the server's R0 to R5 into the client's frame, over the request, and the pop then loads them. R6, ST and PC come back as the client left them and R0 to R5 as the server set them, so from the client's side the `TRAP` is one long instruction that changes six registers. A server sees the same: its reply-and-wait returns to the instruction after itself, later, with the next request in its registers, and a server's main loop is one `TRAP` in a loop.
+
+**A frame is written only when its call is complete.** This is the rule that makes a call restartable (see PCLSRing, above). Until the reply is moved in, the client's frame holds the request as it was made and a PC past the `TRAP`. To stop a client that is waiting, the kernel backs the saved PC up one word; continued, the client executes the `TRAP` again with its registers as they were. The request was copied, never consumed. A transfer that proceeds in pieces keeps its pointer and count current by storing into two words of the frame, which is ITS's SIOT.
+
+**Under the C ABI** R2 to R5 are preserved across a call, so a C function that traps brackets it with `PUSH R6, {R2..R5}` and `POP R6, {R2..R5, PC}`, one instruction each way.
+
+**What is written by hand.** Entry and exit, the switch between two jobs, this path for a short message, the copies, the first handler of each device, and the inner loop of a transfer. They are assembly whatever the rest of the kernel is written in, and they all follow from the convention above, so they do not wait for a compiler.
+
+**What it should save.** Not measured; nothing is built. On Minix here, asking a server a question that needs no work, `getpid`, costs 931 instructions (decimal): 541 in the kernel, for three traps, two copies of a 12-word message, two queue operations and two passes of the scheduler; 347 in the server; and 40 in the program that asked. The steps above come to a few dozen instructions for the kernel's share. The server's share is its own design and is not touched by this.
+
 **File names.** ITS names a file with FN1 and FN2, one 36-bit SIXBIT word each. Its versions are a convention on a numeric FN2, which spends the extension to get versions. TENEX, TOPS-20 and VMS kept name, extension and version as separate fields, and that is the model here. On J18 a six-character name takes two words, as Forth headers already do, so FN1 and FN2 take four words. The lookup key is (FN1, FN2, version), and `>` means the highest version of FN1 FN2. PK6WRD and UP6WRD already pack and unpack exactly these name words for any parser.
 
 The layout is open:
@@ -1071,6 +1101,7 @@ Not yet discussed: interrupts and traps, I/O, privilege modes.
 
 | Date | Decision |
 | --- | --- |
+| 2026-12-16 | The later kernel's short message is the frame: after the hardware's push of ST and PC and one `PUSH ISP, {R0..R6}`, the nine words in the job's record are its state and the first six are the message, with no buffer anywhere. R0 holds the operation in its left half and the channel in its right, nine bits each; R1 to R5 are data. Delivery is a block move into the receiver's frame and a `POP`. Call and reply-and-wait are the basic pair, each one trap that hands the processor to the other party, so a round trip is two traps. A frame is written only when its call is complete, which makes every call restartable by backing the saved PC up one word. Nothing is built; see A system of its own. |
 | 2026-12-16 | The shell's DDT is a superior in a job of its own, one for each user, with the ROM's DDT as its core and the shell's commands loaded from disk; the programs a user runs are jobs beneath it and hold no DDT. This says which process the copy of 2026-10-26 goes into. `^Z` works as on ITS: the terminal handler stops the job that holds the terminal and tells its superior, and no other tree is touched; the console key stays the operator's way to the executive DDT. Read from `ddt.s`: it is 2774 words, relative but for 28 references to the scratch page, and reaches the console only through the table. Proposed, not built: an entry past DDTENT's fill of the save area; fetch and deposit in the console table, so one text examines its own memory in ROM and an inferior's as a shell; an entry for a command DDT does not know; symbols kept in DDT's memory, three cells a job. |
 | 2026-12-16 | Half-killing planned, not built (see DDT and the Forth). The default stays as it is, by place: labels print and every `=` symbol is half-killed. `.HKMARK` in a file asks for MIDAS's rule instead, where doubling the defining character half-kills: `=` prints and `==` does not, `:` is a label and `::` a half-killed one. Either way the assembler only chooses which of the table's two regions a symbol goes in, so the table's format and DDT are unchanged. A compiled program brings its exported names only. `.HKMARK` is apart from `.STRICT`, so a strict file may keep the rule by place, as the ROM does. |
 | 2026-12-16 | The ROM's cold start stores 0 in NRLEN, so that a cold start reached without a reset, by a jump to 0 from DDT, does not leave the network receiver writing frames through a ring that is no longer there. Minix's driver stops the device at a halt; this covers a system stopped by the console key, which never ran its shutdown. Tried: with the receiver armed NRLEN read 10, and after `0$G` it read 0. |
