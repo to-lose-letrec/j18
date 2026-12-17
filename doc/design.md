@@ -811,6 +811,27 @@ Minix is a serious target and the first one. The bigger goal beyond it is a syst
 
 The cost is a future consideration, not a ROM one. The ROM's Forth and DDT are this arrangement in small, which makes them the first instance of the idea rather than a fallback.
 
+**The shell's DDT is a superior, in a job of its own.** Settled 2026-12-16. The ROM's DDT is still what is copied, and it is extended; what is settled is which process it is copied into. It goes into one job for each user, that user's top-level DDT, and the programs the user runs are separate jobs beneath it that contain no DDT. This is ITS's arrangement. A DDT that lived inside the program it examined, which is what the ROM's DDT is on the bare machine, could not be the shell:
+
+- A job stopped from the terminal needs something outside itself to wake. A DDT inside it is stopped with it.
+- A shell holds several jobs and moves between them, and a copy inside each cannot see the others.
+- A program that writes over its own memory cannot damage a debugger that is in another address space.
+- A pipeline is a superior wiring its inferiors, which a superior alone can do.
+
+The form that shares its program's memory stays, at no cost, where there is no superior: the bare machine under the ROM. What the ROM's DDT needs so that one text serves both is under DDT and the Forth, below.
+
+**`^Z` stops one job, and the console key stops the machine.** Settled 2026-12-16: `^Z` works exactly as on ITS, and no user can suspend everyone with a keystroke. The two keys are already different things. The console key is a device of its own at level 7, the front panel's switch, and it reaches the executive DDT in ROM whatever is running; it is the operator's, it is not a character, and nobody on a network terminal can press it. `^Z` is a character on a terminal, and means what the system's terminal handler makes it mean. ITS's documents give the rule:
+
+- `%PIC.Z` is "^Z typed when this job had the TTY", and it is a class 1 interrupt, which is always fatal.
+- "When a job receives a fatal interrupt, that job is not interrupted itself; instead, it is stopped, as if its superior had stopped it", and its superior is interrupted.
+- A terminal belongs to one tree of jobs, and within the tree "the tty is as far down as it can get".
+
+So the terminal handler takes `^Z` before it reaches any input buffer, finds the job that holds that terminal, stops it, and tells its superior why. One job stops and one DDT wakes; no other tree is touched, and DDT never reads `^Z` as a character. The kernel needs a terminal owned by a tree, a way to stop a job, and a way to tell a superior that its inferior stopped and for what reason, all of which the job tree above already wants.
+
+Three things ITS also has, each still to be decided here: a program may ask that `^Z` be passed to it as a character, as ITS's super-image input does, which a SUPDUP server and a file transfer need; a deferred form that takes effect only when the program reads it, so that it can be typed ahead; and `^Z` on a terminal nobody is using, which on ITS is how a user gets a DDT in the first place.
+
+**What the shell adds to DDT.** DDT examines and deposits, sets breakpoints, steps, disassembles, starts and proceeds. As a shell it lacks jobs (create one, load a program from a file into it, select, list, stop and kill), a command language with a command line passed to the job, files (list, print, delete, rename), symbols, and the wiring of pipes. None of that goes in the ROM. It is loaded from disk into the user's DDT job.
+
 **IPC cost is real but can be contained.** L4 showed that slow IPC was a design failure of the first-generation microkernels, not an inherent cost. Four measures keep the cost down:
 
 - Short messages travel in registers, so a short call copies nothing. The ROM entry rule is this idea in small.
@@ -993,6 +1014,25 @@ The cost is up to eight stores and eight read-backs on each proceed and each ent
 
 The two live in separate source files and grow separately. The ROM build's Forth source names the spot with `.INCLUDE`, and neither file need know the other's internals. DDT starts at 20000, the start of the ROM's high bank (moved 2026-11-06 from 4400, where it shared the 4K ROM with the Forth), and has the bank's 4K words for its code and symbol table. Only COLD's TRAP vector and the console table name DDT's address, since the copy must run anywhere, and the assembler refuses to place a word where one already stands. Settled 2026-11-05. This brings `.INCLUDE` forward from deferred to needed for the ROM build.
 
+**What copying DDT out needs.** Read from `ddt.s` and measured 2026-12-16. Nothing here is built, and the changes are proposals.
+
+- *Size.* DDT is 2774 octal words, 20000 through 22773, its disassembler and opcode tables included.
+- *Position.* Its own jumps and calls are relative. Its 28 absolute references all go to the scratch page: the console table, the save area, DDTRAM and MEMTOP.
+- *The console.* It never touches the UART. Keys and output go through the table, and proceed through its RESUME entry, as settled 2026-10-27.
+- *Privilege.* TRPENT, TRCENT and RESTOR use ISP. They are the ROM's own entries and its own resume, and a copy whose table is repointed never runs them.
+
+One thing is in the way. The rule above is that whoever enters DDT fills the save area first, but the fill is the first three instructions of DDTENT, which copy from the interrupt stack. A kernel that has filled the save area itself must enter just past them. **Proposed:** a label there, as the entry for anyone who has done the fill.
+
+**Proposed: fetch and deposit join the console table.** DDT reads and writes the program's memory with a plain MOVE and MOVEM, at four places, so it can examine only the memory it runs in. With two more entries, as KEY and EMIT are entries, the ROM's are that MOVE and MOVEM, and in a user's top-level DDT they are calls that read and write a word of its current inferior. The same text is then the ROM's DDT and the core of the shell (see A system of its own).
+
+**Proposed: an entry for a command DDT does not know.** In ROM it prints the error, as now. In the shell it hands the line to what was loaded from disk, so the shell grows and the ROM does not change.
+
+**A header may not be needed.** DDT is at 20000 and its scratch page at 30000, and a page is 1000 words, so DDT is pages 20 to 22 and the scratch page is page 30. A kernel could make the first job by mapping the ROM's three pages at 20000 and a page of the job's own at 30000, as a kernel makes its first process by hand, with no relocation and no file format. Not tried.
+
+**Symbols when DDT is a superior.** Proposed 2026-12-16. The three cells of 2026-11-06 become three cells for each job. The table is kept in DDT's own memory, read from the program's file when the job is loaded, as ITS's DDT kept its symbols: a table left in the inferior would cost a call to the kernel for every word of every search, and the program would carry three words a symbol that it never uses. `.SYMTAB` must end the image, so a program's file need record only where the table starts and where its equates begin.
+
+**DDT does not carry its own symbols, in ROM or as a job.** Added 2026-12-16 to the reasons of 2026-11-06. A symbol table is not only for reading. It is how a value is changed by name, and nothing in ROM can be changed, so the ROM's names would serve typeout alone, at 1,185 words. As a user's top-level job DDT has no more use for its own names than it has on ITS, where they are wanted only when DDT itself is at fault. That case needs nothing special: a DDT under suspicion is loaded as the inferior of another DDT, and its table comes from its file as any program's does.
+
 **Symbols and half-killing.** Planned 2026-12-16; not built, and DDT does not yet look a symbol up in either direction. The table and the three cells that find it are as settled 2026-11-06 (see the decision log). Three things are added to that.
 
 *Which symbols a program brings.* An assembly program brings what its `.SYMTAB` holds. A compiled program brings its exported names only: pcc marks them `.globl`, and a compiler's private names, which are long and collide at six characters, never enter the table.
@@ -1031,6 +1071,7 @@ Not yet discussed: interrupts and traps, I/O, privilege modes.
 
 | Date | Decision |
 | --- | --- |
+| 2026-12-16 | The shell's DDT is a superior in a job of its own, one for each user, with the ROM's DDT as its core and the shell's commands loaded from disk; the programs a user runs are jobs beneath it and hold no DDT. This says which process the copy of 2026-10-26 goes into. `^Z` works as on ITS: the terminal handler stops the job that holds the terminal and tells its superior, and no other tree is touched; the console key stays the operator's way to the executive DDT. Read from `ddt.s`: it is 2774 words, relative but for 28 references to the scratch page, and reaches the console only through the table. Proposed, not built: an entry past DDTENT's fill of the save area; fetch and deposit in the console table, so one text examines its own memory in ROM and an inferior's as a shell; an entry for a command DDT does not know; symbols kept in DDT's memory, three cells a job. |
 | 2026-12-16 | Half-killing planned, not built (see DDT and the Forth). The default stays as it is, by place: labels print and every `=` symbol is half-killed. `.HKMARK` in a file asks for MIDAS's rule instead, where doubling the defining character half-kills: `=` prints and `==` does not, `:` is a label and `::` a half-killed one. Either way the assembler only chooses which of the table's two regions a symbol goes in, so the table's format and DDT are unchanged. A compiled program brings its exported names only. `.HKMARK` is apart from `.STRICT`, so a strict file may keep the rule by place, as the ROM does. |
 | 2026-12-16 | The ROM's cold start stores 0 in NRLEN, so that a cold start reached without a reset, by a jump to 0 from DDT, does not leave the network receiver writing frames through a ring that is no longer there. Minix's driver stops the device at a halt; this covers a system stopped by the console key, which never ran its shutdown. Tried: with the receiver armed NRLEN read 10, and after `0$G` it read 0. |
 | 2026-12-14 | The network interface built in the emulator, in steps each with its tests: the two blocks' registers, sending from the ring, receiving into it, a handler taking frames by interrupt, and a host TAP behind it by `bin/j18 --net`. Rules the code settled are written back into the section. A J18 program sent an ARP request over the TAP and took the host's reply from its ring. A TAP hands over short frames unpadded, so the adapter pads them and the device's runt rule stands. |
