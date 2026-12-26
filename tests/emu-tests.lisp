@@ -7,6 +7,28 @@
   ;; The one reset value that is a convention rather than a zero.
   (is (= #o16000 (st (cpu-reset (make-instance 'j18-cpu))))))
 
+(test reset-zeroes-ram-and-leaves-the-rom
+  ;; A reset is not a reprogramming: the two ROM banks keep what the
+  ;; loader put there, whether the reset is the host's or APR's bit 8.
+  (flet ((loaded (&rest initargs)
+           (let ((cpu (cpu-reset (apply #'make-instance 'j18-cpu initargs))))
+             (dolist (a '(0 #o7777 #o20000 #o27777 #o30000 #o40000))
+               (setf (aref (memory cpu) a) #o123456))
+             cpu))
+         (words (cpu)
+           (loop for a in '(0 #o7777 #o20000 #o27777 #o30000 #o40000)
+                 collect (aref (memory cpu) a))))
+    (is (equal '(#o123456 #o123456 #o123456 #o123456 0 0)
+               (words (cpu-reset (loaded)))))
+    (let ((cpu (loaded)))
+      (write-word cpu #o17760 #o400)                             ; APR word 0, bit 8
+      (is (equal '(#o123456 #o123456 #o123456 #o123456 0 0) (words cpu))))
+    (is (equal '(0 0 0 0 0 0) (words (cpu-reset (loaded :rom nil))))
+        "with no ROM the banks are RAM, and zeroed")
+    (let ((cpu (cpu-reset (make-instance 'j18-cpu :memory-words #o4000))))
+      (setf (aref (memory cpu) 0) #o123456)
+      (is (= #o123456 (aref (memory (cpu-reset cpu)) 0)) "a machine smaller than the banks"))))
+
 ;;; Operands.
 
 (defun scratch-cpu ()

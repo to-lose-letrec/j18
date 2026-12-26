@@ -131,10 +131,16 @@ the XCT; a memory fault records its own address as always.")
   "Reset per the conventions: PC 0, ISP 0, ST all zero but PRI = 7 (exec mode,
 T clear, flags clear), running, no requests, no levels enabled, no segments
 and both halves in segment mode,
-no fault, counter zero. Registers and RAM undefined, rendered as zero."
+no fault, counter zero. Registers and RAM undefined, rendered as zero. The
+ROM banks, 0-7777 and 20000-27777, keep what the loader put there: a reset
+is not a reprogramming. Without ROM they are RAM and are zeroed with it."
   (with-cpu (cpu)
     (fill regs 0)
-    (fill memory 0)
+    (if (rom cpu)
+        (let ((size (length memory)))               ; the banks ROM-P names
+          (fill memory 0 :start (min #o10000 size) :end (min #o20000 size))
+          (fill memory 0 :start (min #o30000 size)))
+        (fill memory 0))
     (setf pc 0  isp 0  st (dpb 7 +st-pri+ 0)
           state :running  halt-code 0
           irq 0  pi-enable 0  isplim 0  stack-crossed nil
