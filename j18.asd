@@ -2,6 +2,7 @@
 
 (asdf:defsystem #:j18
   :description "The J18: an 18-bit CPU with 9-bit bytes."
+  :license "MIT"
   :depends-on (#:j18/isa #:j18/asm #:j18/emu)
   :in-order-to ((asdf:test-op (asdf:test-op #:j18/tests))))
 

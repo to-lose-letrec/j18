@@ -10,6 +10,37 @@ The name honours James Bowman's J1, the Forth-first FPGA processor. The
 kinship is in spirit, not in the ISA: the J1 is a stack machine and the J18
 is a register machine with PDP blood.
 
+## Status
+
+The machine exists as a design and in software. This repository holds the
+instruction set, a cross-assembler, a reference emulator, and a ROM with a
+Forth and a DDT debugger that boot on it. The emulator has a console, a
+second serial line, a disk, a clock and a network interface. There is no
+hardware implementation yet.
+
+Everything is Common Lisp, developed on SBCL with Quicklisp. The test suite
+needs FiveAM.
+
+## Trying it
+
+Assemble the ROM and start the machine:
+
+    bin/j18as -o rom/kernel.img -s rom/kernel.sym rom/kernel.s
+    bin/j18 rom/kernel.img
+
+That lands in the Forth:
+
+    2 3 + . 5  ok
+
+`^Z` is the console key and enters DDT; `^C` leaves the emulator.
+
+To run the tests:
+
+    sbcl --non-interactive \
+         --eval '(push (truename ".") asdf:*central-registry*)' \
+         --eval '(ql:quickload :j18/tests)' \
+         --eval '(asdf:test-system :j18)'
+
 ## Layout
 
 - `doc/`   the design document and the instruction-set reference, exported
@@ -116,7 +147,8 @@ so `PUSHJ R6,@CEMIT` and the rest are available to it.
 
     bin/j18 [-i] [--wait] [-s symbols] [--origin n] [--entry n] [--budget n]
             [--divisor n] [--tick n] [--memory words] [--disk image.dsk]
-            [--latency n] [--line-in file] [--line-out file] image.img
+            [--latency n] [--line-in file] [--line-out file]
+            [--net interface] [--net-latency n] image.img
 
 The terminal is the UART, and `^Z` is the console key, the level-7
 device at 10020 that DDT answers; the machine never sees it as a
@@ -139,7 +171,9 @@ it, so a driver that waits for the disk has something to wait for. A
 second UART, the same device as the first, is at 10140 and 10160 on the
 same level: `--line-in` names what it receives and `--line-out` what
 its output is added to, each a file, a FIFO or a terminal, and without
-them nothing arrives and what is sent is dropped. The clock at 10120 ticks 60
+them nothing arrives and what is sent is dropped. `--net` attaches the
+network interface to a TAP device on the host, which `sudo bin/j18tap up`
+makes and `sudo bin/j18tap down` removes. The clock at 10120 ticks 60
 times a second of the host's time once something enables it; `--tick`
 makes a tick that many instructions instead, and gives a waiting machine
 its tick at once, so a run repeats exactly and a run through a pipe gets
@@ -165,3 +199,7 @@ Addresses are integers or quoted symbol names from the `.sym` file.
     (push (truename ".") asdf:*central-registry*)
     (ql:quickload :j18)
     (ql:quickload :j18/tests)
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
