@@ -612,6 +612,73 @@ PC-relative operand measures from its own next word."
     (cycle cpu)
     (is (= #o62 (pc cpu)))))
 
+;;; A byte store is one store. Its merge reads the word it is about to
+;;; write, so that read goes where the write goes: through the user's
+;;; context under PXCT's write bit alone, and never to the kernel's word
+;;; at the same address.
+
+(defun byte-store-cpu ()
+  "A low segment of 1000 words at 20000. The user's word 300 is physical
+20300; the kernel's own word 300 holds something else."
+  (let ((cpu (fresh-cpu)))
+    (setf (lbase cpu) #o20000 (llim cpu) #o1000)
+    (load-words cpu #o300 #o333444 #o555666)
+    (load-words cpu #o20300 #o111222 #o777777)
+    cpu))
+
+(test a-byte-store-under-pxct-merges-with-the-word-it-writes
+  (dolist (aux '(2 3))
+    (let ((cpu (byte-store-cpu)))
+      (setf (reg cpu 0) #o123
+            (reg cpu 1) #o601)                          ; byte 1 of the user's word 300
+      (load-words cpu #o1000 (w #o70 0 3 7 aux) #o2000) ; PXCT aux, 2000
+      (load-words cpu #o2000 (w #o13 0 1 1 0))          ; STB R0, (R1)
+      (cycle cpu)
+      (is (= #o1002 (pc cpu)) "PXCT ~D" aux)
+      (is (= #o111123 (aref (memory cpu) #o20300))
+          "PXCT ~D: the user's left half is kept" aux)
+      (is (= #o333444 (aref (memory cpu) #o300))
+          "PXCT ~D: the kernel's word is neither read into it nor written" aux))))
+
+(test bltb-under-pxct-copies-bytes-out
+  ;; Copy-out, the write bit alone: four bytes of the kernel's at 3000
+  ;; to the user's words 300 and 301. Each destination word takes two
+  ;; stores, and the second must merge with what the first left.
+  (let ((cpu (byte-store-cpu)))
+    (load-words cpu #o3000 #o101102 #o103104)
+    (setf (reg cpu 1) #o6000                            ; source, a byte index
+          (reg cpu 2) #o600)                            ; destination, likewise
+    (load-words cpu #o1000 (w #o70 0 3 7 2) #o2000)     ; PXCT 2, 2000
+    (load-words cpu #o2000 (w #o42 1 3 7 1) #o603)      ; BLTB R1, @#603
+    (cycle cpu)
+    (is (= #o1002 (pc cpu)))
+    (is (equal '(#o101102 #o103104)
+               (list (aref (memory cpu) #o20300) (aref (memory cpu) #o20301))))
+    (is (equal '(#o333444 #o555666)
+               (list (aref (memory cpu) #o300) (aref (memory cpu) #o301)))
+        "the kernel's words at those addresses are untouched")))
+
+(test a-byte-store-is-checked-as-a-write
+  ;; The merge read does not go first and fault as a read.
+  (let ((cpu (byte-store-cpu)))
+    (setf (reg cpu 1) #o2000)                           ; byte 0 of word 1000, the first outside
+    (load-words cpu #o1000 (w #o70 0 3 7 2) #o2000)
+    (load-words cpu #o2000 (w #o13 0 1 1 0))
+    (cycle cpu)
+    (is (= #o64 (pc cpu)))
+    (is (eq :write (fault-kind cpu)))
+    (is (= #o1000 (fault-addr cpu))))
+  ;; In user mode nothing changes: both halves of the store are the user's.
+  (let ((cpu (byte-store-cpu)))
+    (setf (st cpu) (dpb 1 +st-u+ (st cpu))
+          (pc cpu) #o100
+          (reg cpu 0) #o123
+          (reg cpu 1) #o600)                            ; byte 0 of the user's word 300
+    (load-words cpu #o20100 (w #o13 0 1 1 0))           ; the user's own STB R0, (R1)
+    (cycle cpu)
+    (is (= #o101 (pc cpu)))
+    (is (= #o123222 (aref (memory cpu) #o20300)))))
+
 (defun movea-under (aux r1 &key (xct-aux nil))
   "MOVEA R0, (R1) at 2000, executed from 1000 by XCT with AUX, or by an
 XCT with XCT-AUX of an XCT with AUX; the low segment is 100 words at 20000

@@ -53,7 +53,9 @@ three-word instruction, so the pair class has none."
 half = index & 1, and byte 0 is the high byte (big-endian). Every access
 goes through TRANSLATE at the moment it happens, so PXCT's context and the
 segment check apply to the read or the write, not to the forming of the
-operand."
+operand. A byte store is one store: the word it merges with is read as a
+write, in the write's context and under the write's checks, so under
+PXCT's write bit alone it is the user's word and never the kernel's."
   (ecase width
     (:word (%make-operand :memory address
                           (lambda () (read-word cpu address))
@@ -62,7 +64,7 @@ operand."
                  (half (if (logbitp 0 address) +low-byte+ +high-byte+)))
              (%make-operand :memory address
                             (lambda () (ldb half (read-word cpu word)))
-                            (lambda (v) (write-word cpu word (dpb v half (read-word cpu word)))))))
+                            (lambda (v) (write-word cpu word (dpb v half (read-word cpu word :write)))))))
     (:pair (let ((second (word+ address 1)))
              (%make-operand :memory address
                             (lambda () (dpb (read-word cpu address) +pair-high+ (read-word cpu second)))
