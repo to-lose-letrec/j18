@@ -180,8 +180,10 @@ characters fetched by DMA; its registers are set out at the head of
 [p7sim](https://github.com/aap/p7sim), a program of its own: run
 `p7sim localhost` once the machine is up, and it may be closed and run
 again while the machine goes on. The display itself is C, built apart
-from this repository as `libdis340.so`, which is looked for in
-`../dis340/lisp` beside this directory or wherever `J18_DIS340` names.
+from this repository: [dis340](https://github.com/to-lose-letrec/dis340),
+where `make lisp` builds `libdis340.so`. The library is looked for in
+`../dis340/lisp` beside this directory, which is where a clone made next
+to this one puts it, or wherever `J18_DIS340` names.
 It runs on the host's time whatever `--tick` says. The clock at 10120 ticks 60
 times a second of the host's time once something enables it; `--tick`
 makes a tick that many instructions instead, and gives a waiting machine
