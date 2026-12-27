@@ -68,6 +68,7 @@
   :description "REPL conveniences over the emulator: boot, proceed, step, breakpoints, peek, dis."
   :depends-on (#:j18/emu)
   :components ((:file "driver/tap")
+               (:file "driver/display")
                (:file "driver/debug")))
 
 (asdf:defsystem #:j18/run
@@ -76,7 +77,8 @@
   :components ((:file "driver/j18")))
 
 (asdf:defsystem #:j18/tests
-  :depends-on (#:j18 #:j18/as #:j18/debug #:j18/run #:j18/disk #:fiveam)
+  :depends-on (#:j18 #:j18/as #:j18/debug #:j18/run #:j18/disk #:fiveam
+               (:feature :sbcl (:require "sb-bsd-sockets")))   ; the display's tests play its viewer
   :components ((:file "tests/package")
                (:file "tests/words")
                (:file "tests/isa-tests")

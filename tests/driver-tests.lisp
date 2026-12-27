@@ -701,3 +701,114 @@ attached to is the host's business, and bin/j18tap's."
   (is (= 61 (length (j18/tap:as-from-a-wire (make-array 61 :element-type '(unsigned-byte 8))))))
   (is (= 2 (quietly (j18/run:main (list "--net")))))                              ; needs a value
   (is (= 2 (quietly (j18/run:main (list "--net" "a-name-of-sixteen" "rom/hello.img"))))))
+
+;;; The display. Its C library is built apart from this repository, so
+;;; the tests that need it are skipped where it is not; they play p7sim's
+;;; part themselves, over the socket it would dial.
+
+(defconstant +test-display-port+ 34018 "Not p7sim's own, which a session may be using.")
+(defconstant +dpcsr+ #o10240)
+
+(test j18-display-is-an-option-and-says-when-it-has-no-library
+  (is (eq t (getf (j18/run::parse-arguments (list "--display" "rom/hello.img")) :display)))
+  (is (null (getf (j18/run::parse-arguments (list "rom/hello.img")) :display)))
+  (quietly (j18/debug:boot "rom/hello.img"))
+  (is (zerop (io-read j18/debug:*m* +dpcsr+)) "without the option the block is absent")
+  #+(and sbcl linux)
+  (let ((saved (uiop:getenv "J18_DIS340"))
+        (j18/display::*loaded* nil))
+    (setf (uiop:getenv "J18_DIS340") "/nonexistent/libdis340.so")
+    (unwind-protect
+         (let* ((stderr (make-string-output-stream))
+                (status (let ((*error-output* stderr))
+                          (j18/run:main (list "--display" "rom/hello.img")))))
+           (is (= 2 status))
+           (is (search "no display library" (get-output-stream-string stderr))))
+      (setf (uiop:getenv "J18_DIS340") (or saved "")))))
+
+#+(and sbcl linux)
+(progn
+  (defun dial-display (port)
+    "A viewer's end of the display's socket."
+    (let ((socket (make-instance 'sb-bsd-sockets:inet-socket :type :stream :protocol :tcp)))
+      (sb-bsd-sockets:socket-connect socket #(127 0 0 1) port)
+      socket))
+
+  (defun viewer-word (stream)
+    "The next 32-bit word the display sent, low octet first as this host has it."
+    (sb-ext:with-timeout 5
+      (loop for shift from 0 by 8 below 32
+            sum (ash (read-byte stream) shift))))
+
+  (defun send-pen (stream x y down)
+    "A pen word as p7sim sends it: y in 0-9, x in 10-19, down at 20, the top octet set."
+    (let ((word (logior y (ash x 10) (ash (if down 1 0) 20) (ash #xff 24))))
+      (dotimes (i 4) (write-byte (ldb (byte 8 (* 8 i)) word) stream))
+      (finish-output stream)))
+
+  (test the-display-draws-a-list-for-a-viewer-and-takes-its-pen
+    "A list fetched by DMA, the dot on the viewer's socket, READY and the
+interrupt line, the pen's way back, and a list that runs off memory."
+    (if (not (probe-file (j18/display:library-path)))
+        (skip "no ~A" (namestring (j18/display:library-path)))
+        (let* ((cpu (cpu-reset (make-instance 'j18-cpu :memory-words #o200000)))
+               (time 0)
+               (display (j18/display:make-display cpu :port +test-display-port+ :now (lambda () time)))
+               (socket nil))
+          (labels ((later ()              ; a sixtieth of a second of the host's time
+                     (incf time (floor internal-time-units-per-second 60))
+                     (device-poll display))
+                   (start (address count &rest words)
+                     (replace (memory cpu) words :start1 address)
+                     (io-write cpu (+ +dpcsr+ 2) address)
+                     (io-write cpu (+ +dpcsr+ 3) count)
+                     (io-write cpu (+ +dpcsr+ 1) 1)))
+            (unwind-protect
+                 (progn
+                   (is (= #o400002 (io-read cpu +dpcsr+)) "idle, level 2")
+                   (is (not (j18/display:display-attached-p display)))
+                   (setf socket (dial-display +test-display-port+))
+                   (let ((stream (sb-bsd-sockets:socket-make-stream socket :input t :output t
+                                                                           :element-type '(unsigned-byte 8))))
+                     ;; One point at 100,200, as dis340's own test has it.
+                     (start #o30100 100 #o020017 (+ #o220000 200) (+ #o002000 100) #o002000)
+                     (is (= 2 (io-read cpu +dpcsr+)) "READY drops for the list")
+                     (is (zerop (io-read cpu (+ +dpcsr+ 1))) "DPGO reads 0")
+                     (later)
+                     (is (j18/display:display-attached-p display))
+                     (is (= #o500002 (io-read cpu +dpcsr+)) "READY and STOP")
+                     (is (= 100 (io-read cpu (+ +dpcsr+ 4))))
+                     (is (= 200 (io-read cpu (+ +dpcsr+ 5))))
+                     (is (= (logior 100 (ash 200 10) (ash 7 20))
+                            (ldb (byte 23 0) (viewer-word stream)))
+                         "the dot, as p7sim reads one")
+                     (is (= 1 (j18/display:display-dots display)))
+                     ;; The interrupt line follows READY and the enable.
+                     (is (zerop (irq cpu)))
+                     (io-write cpu +dpcsr+ #o102)
+                     (is (= #b100 (irq cpu)) "enabled and READY: level 2")
+                     (io-write cpu (+ +dpcsr+ 1) 2)              ; resume: busy again
+                     (is (zerop (irq cpu)))
+                     (io-write cpu (+ +dpcsr+ 1) 3)              ; halt
+                     (io-write cpu +dpcsr+ 2)
+                     ;; The pen: a vector 100 to the right at y 512 with the pen at 150.
+                     (send-pen stream 150 512 t)
+                     (start #o30100 100 #o034000 (+ #o220000 512) (+ #o100000 100) (+ #o600000 100))
+                     (later)
+                     (is (logbitp 12 (io-read cpu +dpcsr+)) "PEN")
+                     (is (< 145 (io-read cpu (+ +dpcsr+ 4)) 155) "the beam stopped at the pen")
+                     ;; A list at the top of a 64K machine reads zeros beyond it, to DPCNT.
+                     (io-write cpu (+ +dpcsr+ 1) 3)
+                     (start #o177776 8 #o020017 (+ #o220000 200))
+                     (later)
+                     (is (= #o600002 (io-read cpu +dpcsr+)) "READY and ERROR")
+                     (is (= 1 (io-read cpu (+ +dpcsr+ 6))) "DPERR: the count ran out")
+                     ;; A reset is the power-on state, and the viewer stays.
+                     (io-write cpu +dpcsr+ #o105)
+                     (cpu-reset cpu)
+                     (is (= #o400002 (io-read cpu +dpcsr+)))
+                     (later)
+                     (is (j18/display:display-attached-p display))))
+              (when socket (sb-bsd-sockets:socket-close socket))
+              (j18/display:close-display display)))
+          (is (zerop (io-read cpu +dpcsr+)) "closed, the block reads zero")))))

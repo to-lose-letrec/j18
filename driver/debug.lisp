@@ -16,6 +16,7 @@
 (defvar *by-address* '() "(address . name) sorted ascending, for SYM.")
 (defvar *breakpoints* '() "Addresses PROCEED stops before executing.")
 (defvar *tap* nil "The host interface behind the machine's network device, when it has one.")
+(defvar *display* nil "The machine's display, when it has one.")
 
 ;;; Files.
 
@@ -240,7 +241,7 @@ an unhandled trap; the budget; Ctrl-C. Returns the reason and a detail."
 
 (defun boot (image &key sym origin entry (input *standard-input*) (output *standard-output*)
                          (divisor 0) (memory-words j18/isa:+memory-words+) disk (disk-latency 0)
-                         line-input line-output tick net (net-latency 0) quiet)
+                         line-input line-output tick net (net-latency 0) display quiet)
   "A fresh machine in *M* with IMAGE loaded at ORIGIN and PC at ENTRY, both
 defaulting from the .sym file beside the image when there is one, a
 UART on INPUT and OUTPUT with DIVISOR cycles per character, 0 for no
@@ -251,7 +252,8 @@ the image file DISK as its medium, or an empty drive, READY returning
 DISK-LATENCY instructions after a command, a clock ticking on the host's
 time, or every TICK instructions, the network interface when NET names a
 TAP interface of the host's to carry its frames, a frame taking
-NET-LATENCY instructions to send, and MEMORY-WORDS of
+NET-LATENCY instructions to send, the display when DISPLAY is true, t for
+p7sim's own port or the number of another, and MEMORY-WORDS of
 physical memory, the whole address space unless a smaller machine is
 wanted. Returns the machine."
   (let* ((sym-path (or sym (probe-file (make-pathname :type "sym" :defaults image))))
@@ -279,6 +281,13 @@ wanted. Returns the machine."
         (j18/emu:make-net cpu :input (lambda () (j18/tap:tap-read tap))
                               :output (lambda (frame) (j18/tap:tap-write tap frame))
                               :latency net-latency)))
+    (when *display*                       ; the last machine's; its port is wanted
+      (j18/display:close-display *display*)
+      (setf *display* nil))
+    (when display
+      (setf *display* (if (integerp display)
+                          (j18/display:make-display cpu :port display)
+                          (j18/display:make-display cpu))))
     (let ((words (j18/emu:load-image cpu (read-octets image) :address origin)))
       (setf (j18/emu:pc cpu) entry
             *m* cpu)

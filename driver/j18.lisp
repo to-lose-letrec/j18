@@ -16,18 +16,18 @@
   (:report (lambda (c s) (write-string (usage-message c) s))))
 
 (defparameter +usage+
-  "usage: j18 [-i] [--wait] [-s symbols] [--origin n] [--entry n] [--budget n] [--divisor n] [--tick n] [--memory words] [--disk image.dsk] [--latency n] [--line-in file] [--line-out file] [--net interface] [--net-latency n] image.img")
+  "usage: j18 [-i] [--wait] [-s symbols] [--origin n] [--entry n] [--budget n] [--divisor n] [--tick n] [--memory words] [--disk image.dsk] [--latency n] [--line-in file] [--line-out file] [--net interface] [--net-latency n] [--display] image.img")
 
 (defun parse-arguments (args)
   "A plist :image :sym :origin :entry :budget :divisor :tick :memory
-:interactive :wait :disk :latency :line-in :line-out :net :net-latency; numbers are octal, as addresses are everywhere
+:interactive :wait :disk :latency :line-in :line-out :net :net-latency :display; numbers are octal, as addresses are everywhere
 else; --memory is a size in words, 200000 for a 64K machine and 4000000 for 1M, and --latency the instructions the disk
 holds READY clear after a command. --line-in and --line-out name what the second UART reads and what
 it writes. --net names the host's TAP interface that carries the network interface's frames;
 without it the machine has no network interface. --net-latency is the instructions a frame takes to
-send."
+send. --display gives the machine its display, which p7sim dials to show."
   (let (image sym origin entry budget divisor tick memory interactive wait disk latency line-in line-out net
-        net-latency)
+        net-latency display)
     (loop while args
           do (let ((arg (pop args)))
                (flet ((value ()
@@ -54,6 +54,7 @@ send."
                        ((string= arg "--line-out") (setf line-out (value)))
                        ((string= arg "--net") (setf net (value)))
                        ((string= arg "--net-latency") (setf net-latency (number (value))))
+                       ((string= arg "--display") (setf display t))
                        ((and (plusp (length arg)) (char= (char arg 0) #\-))
                         (error 'usage-error :message (format nil "unknown option ~A" arg)))
                        (image (error 'usage-error :message "one image at a time"))
@@ -62,7 +63,8 @@ send."
     (list :image image :sym sym :origin origin :entry entry
           :budget budget :divisor divisor :tick tick :memory memory
           :interactive interactive :wait wait :disk disk :latency latency
-          :line-in line-in :line-out line-out :net net :net-latency net-latency)))
+          :line-in line-in :line-out line-out :net net :net-latency net-latency
+          :display display)))
 
 (defun report (reason detail)
   "The stop line, the registers, and the next few instructions."
@@ -96,13 +98,13 @@ can be named as well as a file."
                       :if-exists :append :if-does-not-exist :create))))
 
 (defun run (&key image sym origin entry budget divisor tick memory interactive wait disk latency
-                 line-in line-out net net-latency)
+                 line-in line-out net net-latency display)
   (let ((line-input (open-line line-in :input))
         (line-output (open-line line-out :output)))
     (boot image :sym sym :origin origin :entry entry :divisor (or divisor 0) :disk disk :tick tick
           :disk-latency (or latency 0)
           :line-input line-input :line-output line-output :net net
-          :net-latency (or net-latency 0)
+          :net-latency (or net-latency 0) :display display
           :memory-words (or memory j18/isa:+memory-words+)
           :quiet (not interactive))
     (if interactive
@@ -138,6 +140,9 @@ can be named as well as a file."
       (format *error-output* "j18: ~A~%~A~%" e +usage+)
       2)
     (j18/tap:tap-error (e)
+      (format *error-output* "j18: ~A~%" e)
+      2)
+    (j18/display:display-error (e)
       (format *error-output* "j18: ~A~%" e)
       2)
     (file-error (e)
