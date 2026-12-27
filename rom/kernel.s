@@ -31,7 +31,7 @@ LINK=.-2
 
 BODY=SCR1
 .DEFINE CFA  ADDR
-       JSP BODY, @#ADDR
+	JSP BODY, @#ADDR
 .TERMIN
 
 .DEFINE DEFW  NAME,LBL,CA,FLAGS=0
@@ -118,7 +118,7 @@ COLD:	MOVEA SCR1,ICONS	; The console table
 	SUB SCR1,#RSTKL
 	SUB SCR1,#DDTRL
 	CAILU SCR1,#377777
-	 MOVE SCR1,#377777    	; Cap at the byte address ceiling if it's greater
+	 MOVE SCR1,#377777	; Cap at the byte address ceiling if it's greater
 	MOVEM SCR1,LIMIT	; LIMIT := S0 - DSTKL - RSTKL - DDTRL
 	MOVEM DSP,[PI+2]	; ISPLIM, where the margin ends
 	MOVEA RSP,-DSTKL(DSP)	; Return stack starts below the data stack
@@ -601,7 +601,7 @@ LSKIP:	CAML WP,(RSP)
 	CAIG WCHAR,#40
 	 AOJA WP,LSKIP
 	MOVEM WP,WBUF+3
-COLLCT: AOS WLEN
+COLLCT:	AOS WLEN
 	AOS WP
 	CAML WP,(RSP)
 	 JRST WDONE
