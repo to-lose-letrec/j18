@@ -97,7 +97,8 @@ written through PI."
      (make-operand :mode 2 :idx 7 :expr (parse-expression parser)))
     (:deferred
      (consume-token parser)
-     (cond ((accept parser :immediate)                        ; @#X
+     (cond ((eq (peek-type parser) :immediate)                ; @#X
+            (consume-token parser)
             (make-operand :mode 3 :idx 7 :expr (parse-expression parser)))
            ((register-in-parens-p parser)                     ; @(Rn)+
             (let ((n (parse-parenthesized-register parser)))
@@ -113,9 +114,10 @@ written through PI."
     (:lparen
      (if (register-in-parens-p parser)
          (let ((n (parse-parenthesized-register parser)))
-           (if (accept parser :plus)
-               (make-operand :mode 2 :idx n)                  ; (Rn)+
-               (make-operand :mode 1 :idx n)))                ; (Rn)
+           (cond ((eq (peek-type parser) :plus)               ; (Rn)+
+                  (consume-token parser)
+                  (make-operand :mode 2 :idx n))
+                 (t (make-operand :mode 1 :idx n))))          ; (Rn)
          (parse-expression-operand parser)))
     (:minus
      (if (register-in-parens-p parser 1)
@@ -140,12 +142,14 @@ written through PI."
   "An I-form takes a bare expression, optionally with @, and nothing else;
 the error names the non-I form. A # after the @ is accepted and says
 nothing the I did not, so CAIE R0, #5 and CAIE R0, 5 are one word."
-  (let* ((deferred (accept parser :deferred))
-         (expr (progn (accept parser :immediate) (parse-expression parser))))
-    (forbid-ahead parser '(:lparen)
-                  (format nil "an I-form takes a bare expression; write ~A for a register mode"
-                          (compose-mnemonic entry aux nil)))
-    (make-operand :mode (if deferred 3 2) :idx 7 :expr expr)))
+  (let ((deferred (eq (peek-type parser) :deferred)))
+    (when deferred (consume-token parser))
+    (when (eq (peek-type parser) :immediate) (consume-token parser))
+    (let ((expr (parse-expression parser)))
+      (forbid-ahead parser '(:lparen)
+                    (format nil "an I-form takes a bare expression; write ~A for a register mode"
+                            (compose-mnemonic entry aux nil)))
+      (make-operand :mode (if deferred 3 2) :idx 7 :expr expr))))
 
 ;;; Register masks: {R0, R3}, {R0..R6, PC, ST}, or a single register.
 
@@ -157,8 +161,9 @@ nothing the I did not, so CAIE R0, #5 and CAIE R0, 5 are one word."
           (t (signal-semantic-error token "~A cannot be in a register list" name)))))
 
 (defun parse-mask (parser)
-  (if (accept parser :lbrace)
+  (if (eq (peek-type parser) :lbrace)
       (let ((mask 0))
+        (consume-token parser)
         (loop
           (let* ((token (expect parser :identifier "a register, PC or ST"))
                  (name (token-value token))
@@ -170,9 +175,10 @@ nothing the I did not, so CAIE R0, #5 and CAIE R0, 5 are one word."
                     (signal-semantic-error token "~A is not a range of registers" name))
                   (loop for r from from to to do (setf mask (logior mask (ash 1 r)))))
                 (setf mask (logior mask (mask-bit name token)))))
-          (unless (accept parser :comma)
-            (expect parser :rbrace)
-            (return mask))))
+          (when (eq (peek-type parser) :rbrace)
+            (consume-token parser)
+            (return mask))
+          (expect parser :comma "a comma or }")))
       (let ((token (expect parser :identifier "a register list")))
         (mask-bit (token-value token) token))))
 
@@ -291,7 +297,8 @@ nothing the I did not, so CAIE R0, #5 and CAIE R0, 5 are one word."
 
 (defun parse-expression-list (parser)
   (loop collect (parse-expression parser)
-        while (accept parser :comma)))
+        while (eq (peek-type parser) :comma)
+        do (consume-token parser)))
 
 (defun parse-pseudo-op (parser token)
   "A data statement: kind :data with (op . items), sized here."
@@ -413,7 +420,8 @@ consuming the newline."
        (signal-syntax-error token (format nil "~A is not a mnemonic or directive" (token-value token))))
       ((member (token-type token) '(:identifier :number :string :lparen :lbracket :minus :plus))
        (let ((cells (loop collect (parse-expression parser)
-                          do (accept parser :comma)
+                          when (eq (peek-type parser) :comma)   ; cells may be set off by commas
+                            do (consume-token parser)
                           until (member (peek-type parser) '(:newline nil)))))
          (setf (stmt-kind stmt) :data
                (getf (stmt-data stmt) :op) (list ".WORD" cells)
@@ -525,7 +533,7 @@ and .BLKW may use them."
                    (setf spliced nil)
                    (progn
                      (loop until (member (peek-type parser) '(:newline nil)) do (consume-token parser))
-                     (accept parser :newline)))))
+                     (when (eq (peek-type parser) :newline) (consume-token parser))))))
     (nreverse statements)))
 
 (defun define-assignment (assembly stmt address)

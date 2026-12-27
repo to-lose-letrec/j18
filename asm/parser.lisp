@@ -1,5 +1,7 @@
 ;;;; asm/parser.lisp -- the parser object: lookahead over a token vector,
-;;;; expect / require / forbid, and the error conditions.
+;;;; expect / require / forbid, and the error conditions. There is no
+;;;; "consume it if it is there": where a token is optional the caller
+;;;; looks at PEEK-TYPE and says so, and everything else is EXPECT.
 ;;;; Cribbed in shape from cl-compiler's parser (~/src/cl-compiler/parser),
 ;;;; without its scopes, contexts and linkage: an assembler has one flat
 ;;;; namespace and parses one line at a time.
@@ -91,11 +93,6 @@
                                  (format nil "unexpected ~A" (describe-type (token-type token)))
                                  "unexpected end of input")
                              what))))
-
-(defun accept (parser type)
-  "Consume the next token if it is of TYPE; nil otherwise."
-  (when (eq (peek-type parser) type)
-    (consume-token parser)))
 
 (defun require-ahead (parser types &optional what)
   "The next token must be one of TYPES; it is not consumed."

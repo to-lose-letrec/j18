@@ -8,7 +8,7 @@
            #:assembly-error #:syntax-error #:semantic-error
            #:error-line #:error-column #:error-message #:error-expected #:error-file
            #:signal-syntax-error #:signal-semantic-error
-           #:expect #:accept #:require-ahead #:forbid-ahead #:token-case
+           #:expect #:require-ahead #:forbid-ahead #:token-case
            ;; expressions
            #:parse-expression #:evaluate-expression
            ;; symbols
