@@ -49,11 +49,11 @@
 their defaults, and the body as tokens. Nested definitions are kept
 inside the body for the expansion to define."
   (let* ((define (consume-token parser))
-         (name-token (expect parser :identifier "a macro name"))
+         (name-token (expect parser :identifier "macro name"))
          (name (fold (token-value name-token)))
          (parameters '()))
     (loop until (member (peek-type parser) '(:newline nil))
-          do (let ((parameter (expect parser :identifier "a parameter name")))
+          do (let ((parameter (expect parser :identifier "parameter name")))
                (push (cons (fold (token-value parameter))
                            (when (eq (peek-type parser) :assign)
                              (consume-token parser)

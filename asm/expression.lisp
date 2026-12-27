@@ -33,7 +33,7 @@
   "MIDAS's .LENGTH: the character count of the string that follows."
   (let ((token (peek-token parser)))
     (unless (and token (eq (token-type token) :string))
-      (signal-syntax-error (or token operator) ".LENGTH takes a string" "a string"))
+      (signal-syntax-error (or token operator) ".LENGTH takes a string" "string"))
     (consume-token parser)
     (length (token-value token))))
 
@@ -65,8 +65,11 @@ to the operand parser."
              (finish ()
                (when expecting-operand
                  (signal-syntax-error (position-token parser)
-                                      (if last "missing operand" "expected an expression")
-                                      "an operand"))
+                                      (cond (last "incomplete expression")
+                                            ((peek-token parser)
+                                             (format nil "unexpected ~A" (describe-type (peek-type parser))))
+                                            (t "unexpected end of input"))
+                                      "operand"))
                (loop while operators do (reduce-top))
                (first values)))
       (loop

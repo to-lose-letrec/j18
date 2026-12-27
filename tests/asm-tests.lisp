@@ -71,7 +71,7 @@ of name to value; \".\" may be bound too."
     (let ((e (failure "1+")))
       (is (typep e 'syntax-error))
       (is (= 1 (error-line e)))
-      (is (equal "an operand" (error-expected e))))
+      (is (equal "operand" (error-expected e))))
     (is (typep (failure "(1+2") 'syntax-error))
     (is (typep (failure "\"AB\"") 'semantic-error))))
 

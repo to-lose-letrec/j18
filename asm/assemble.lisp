@@ -57,10 +57,10 @@
 
 (defun parse-register (parser)
   "A register name, 0-7, consumed."
-  (let ((token (expect parser :identifier "a register")))
+  (let ((token (expect parser :identifier "register")))
     (let ((n (register-name (token-value token))))
       (unless (integerp n)
-        (signal-syntax-error token (format nil "~A is not a register" (token-value token)) "a register"))
+        (signal-syntax-error token (format nil "~A is not a register" (token-value token)) "register"))
       n)))
 
 ;;; Operands: the PDP-11 notation under the PDP-10 names. Each spelling
@@ -165,7 +165,7 @@ nothing the I did not, so CAIE R0, #5 and CAIE R0, 5 are one word."
       (let ((mask 0))
         (consume-token parser)
         (loop
-          (let* ((token (expect parser :identifier "a register, PC or ST"))
+          (let* ((token (expect parser :identifier "register, PC, ST"))
                  (name (token-value token))
                  (dots (search ".." name)))
             (if dots
@@ -178,8 +178,8 @@ nothing the I did not, so CAIE R0, #5 and CAIE R0, 5 are one word."
           (when (eq (peek-type parser) :rbrace)
             (consume-token parser)
             (return mask))
-          (expect parser :comma "a comma or }")))
-      (let ((token (expect parser :identifier "a register list")))
+          (expect parser :comma "comma, }")))
+      (let ((token (expect parser :identifier "register list")))
         (mask-bit (token-value token) token))))
 
 ;;; Per-aux exceptions to the argument shape: the variants in the table's
@@ -311,7 +311,7 @@ nothing the I did not, so CAIE R0, #5 and CAIE R0, 5 are one word."
       ((string= op ".BLKW")
        (values (list op (parse-expression parser)) :evaluate))
       ((member op '(".ASCII" ".ASCIZ" ".ASCIC" ".SIXBIT" ".NAME") :test #'string=)
-       (let* ((string-token (expect parser :string "a string"))
+       (let* ((string-token (expect parser :string "string"))
               (text (token-value string-token)))
          ;; .ASCIC's count is its first byte, 9 bits, as COUNT reads it.
          (when (and (string= op ".ASCIC") (> (length text) #o777))
@@ -330,9 +330,9 @@ nothing the I did not, so CAIE R0, #5 and CAIE R0, 5 are one word."
       ;; equates and at the end of the table; the size is known only once
       ;; pass one has seen every symbol, so it starts at 0.
       ((string= op ".SYMTAB")
-       (let ((half-killed (expect parser :identifier "a name for the equates' start")))
+       (let ((half-killed (expect parser :identifier "name for the equates' start")))
          (expect parser :comma)
-         (values (list op half-killed (expect parser :identifier "a name for the table's end")) 0))))))
+         (values (list op half-killed (expect parser :identifier "name for the table's end")) 0))))))
 
 ;;; Pass one: a line to a statement.
 
@@ -427,7 +427,7 @@ consuming the newline."
                (getf (stmt-data stmt) :op) (list ".WORD" cells)
                (stmt-size stmt) (length cells))))
       (t (signal-syntax-error token (format nil "unexpected ~A" (describe-type (token-type token)))
-                              "a label, a mnemonic, a directive or a cell"))))
+                              "label, mnemonic, directive, cell"))))
   (require-ahead parser '(:newline nil) "end of line")
   stmt)
 
@@ -755,7 +755,7 @@ and the line is dropped."
                         (end (or (position :newline tokens :key #'token-type :start i) count)))
                    (handler-case
                        (cond ((or (null name) (not (eq (token-type name) :string)))
-                              (signal-syntax-error token ".INCLUDE takes a quoted file name" "a string"))
+                              (signal-syntax-error token ".INCLUDE takes a quoted file name" "string"))
                              ((>= depth +include-depth+)
                               (signal-semantic-error token "includes nested deeper than ~D" +include-depth+))
                              (t

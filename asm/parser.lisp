@@ -35,7 +35,9 @@
   (peek-token parser -1))
 
 ;;; Errors. Every one carries a line and column; a syntax error also says
-;;; what was expected. The assembler catches them per line, records them
+;;; what was expected, as a bare list after a colon: "unexpected comma,
+;;; expected: name". No article goes into a description, since none
+;;; reads right in every sentence a description ends up in. The assembler catches them per line, records them
 ;;; and resyncs at the next newline, so one run reports every error.
 
 (define-condition assembly-error (error)
@@ -50,7 +52,7 @@
 (define-condition syntax-error (assembly-error)
   ((expected :initarg :expected :initform nil :reader error-expected))
   (:report (lambda (c s)
-             (format s "~@[~A: ~]line ~D, column ~D: ~A~@[, expected ~A~]"
+             (format s "~@[~A: ~]line ~D, column ~D: ~A~@[, expected: ~A~]"
                      (error-file c) (error-line c) (error-column c) (error-message c) (error-expected c)))))
 
 (define-condition semantic-error (assembly-error) ())
@@ -78,9 +80,9 @@
 
 (defun describe-type (type)
   (case type
-    (:newline "end of line") (:comma "a comma") (:lparen "(") (:rparen ")")
+    (:newline "end of line") (:comma "comma") (:lparen "(") (:rparen ")")
     (:lbrace "{") (:rbrace "}") (:lbracket "[") (:rbracket "]") (:colon ":") (:assign "=") (:join "'")
-    (:identifier "a name") (:number "a number") (:string "a string")
+    (:identifier "name") (:number "number") (:string "string")
     (t (string-downcase (string type)))))
 
 (defun expect (parser type &optional (what (describe-type type)))
@@ -101,7 +103,7 @@
                          (if (peek-token parser)
                              (format nil "unexpected ~A" (describe-type (peek-type parser)))
                              "unexpected end of input")
-                         (or what (format nil "one of ~{~A~^, ~}" (mapcar #'describe-type types))))))
+                         (or what (format nil "~{~A~^, ~}" (mapcar #'describe-type types))))))
 
 (defun forbid-ahead (parser types message)
   "The next token must not be one of TYPES; it is not consumed."

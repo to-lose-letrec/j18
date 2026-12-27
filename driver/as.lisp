@@ -57,7 +57,7 @@ where it was assembled; --stack is its stack room in words, octal."
                         (list :split split :absolute absolute :stack (or stack 0))))))
 
 (defun report (file error)
-  (format *error-output* "~A:~D:~D: ~A~@[, expected ~A~]~%"
+  (format *error-output* "~A:~D:~D: ~A~@[, expected: ~A~]~%"
           (or (error-file error) file) (error-line error) (error-column error) (error-message error)
           (and (typep error 'syntax-error) (error-expected error))))
 
