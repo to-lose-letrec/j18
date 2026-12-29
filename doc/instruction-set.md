@@ -45,7 +45,7 @@ Settled 2026-10-26. These rules apply to every entry below unless the entry says
 
 **Entry shape.** Opcode in octal; format (operand, mask or 12-bit); the operation in one line; the aux table; flags written; traps raised; corner cases. In the operation line `op` is the operand's value and `addr` its address, so a load reads `op` and a store writes `addr`; for jumps and calls the operand is `addr`, the target, as E is on the PDP-10. `R` is the register named by reg. Arithmetic is modulo 2^18 and signed means two's complement.
 
-**ST.** ST is the status word, an 18-bit register and the ninth name a PUSH or POP mask can carry. Its layout is defined once, on the design tab under Status word: C, V and ND at bits 0–2, T (trace) at bit 3, U (user mode) at bit 9, PRI (interrupt priority) at bits 10–12, everything else spare. The right byte, bits 0–8, belongs to the user and the left byte to the kernel, so a user-mode load of ST writes only the right byte. Everything on this tab that names ST, the flags, Reset, TRAP, JFCL, PUSH, POP and SPL, means that register and that layout.
+**ST.** ST is the status word, an 18-bit register and the ninth name a PUSH or POP mask can carry. Its layout is defined once, on the design tab under Status word: C, V and ND at bits 0–2, T (trace) at bit 3, SKIP (a skip is owed) at bit 4, U (user mode) at bit 9, PRI (interrupt priority) at bits 10–12, everything else spare. The right byte, bits 0–8, belongs to the user and the left byte to the kernel, so a user-mode load of ST writes only the right byte. Everything on this tab that names ST, the flags, Reset, TRAP, JFCL, PUSH, POP and SPL, means that register and that layout.
 
 **Flags.** Exactly nine instructions write flags. ADD, SUB, ADC, SBC, ADDM, SUBM, DADD and DSUB write C and V; DIV writes ND. Nothing else touches a flag: not AOS, SOS, AOJ or SOJ, not MUL, not the shifts or the Boolean group. C after SUB or SBC is the borrow, 1 when the subtraction went below zero, and SBC subtracts C as a borrow, so a multiword chain is ADD, ADC, ADC and SUB, SBC, SBC with nothing inverted. C is not sticky: each of the eight sets or clears it. V and ND are sticky, set but never cleared except by JFCL or a load of ST. No skip or jump reads a flag; only JFCL, ADC and SBC consume them.
 
@@ -105,9 +105,11 @@ after PUSH R6, {R0..R6, PC, ST}:
   0(R6) R0   1(R6) R1   …   6(R6) R6   7(R6) PC   8(R6) ST
 ```
 
-**Side effects.** An operand specifier's auto-increment or decrement happens before the instruction's result is written, and the result write wins: `MOVE R1, (R1)+` leaves R1 holding the loaded word. A taken skip, a two-word instruction and a multi-register PUSH or POP are atomic with respect to interrupts.
+**Side effects.** An operand specifier's auto-increment or decrement happens before the instruction's result is written, and the result write wins: `MOVE R1, (R1)+` leaves R1 holding the loaded word. A two-word instruction and a multi-register PUSH or POP are atomic with respect to interrupts. A skip is not: the instruction that skips sets SKIP in ST and the next cycle passes over the instruction at PC, so an interrupt may come between the two and its return pays the skip (2026-12-29).
 
-**Illegal encodings.** Opcode 00 is illegal by design. Unassigned opcodes, the empty slots of 4x through 7x, are not permanently illegal: they trap to 60 until an entry claims them. A reserved aux bit or reserved reg code in an assigned opcode also traps to 60 rather than being ignored, so a future variant can never have been silently misused by old code. In every case the saved PC points past the whole instruction, extension word included, so a handler finds the offending word at PC minus its length, the same arithmetic TRAP uses.
+**Faults.** An instruction that faults is undone: R0–R6, ISP and ST are as they were when it began, whatever its operand specifier or its stack pointer had stepped, and the saved PC is its first word, so it can be run again. BLT alone keeps its registers, at the word where it stopped. Words already stored stay stored. The rule is on the design tab under Protection and privilege.
+
+**Illegal encodings.** Opcode 00 is illegal by design. Unassigned opcodes, the empty slots of 4x through 7x, are not permanently illegal: they trap to 60 until an entry claims them. A reserved aux bit or reserved reg code in an assigned opcode also traps to 60 rather than being ignored, so a future variant can never have been silently misused by old code. In every case the saved PC is the address of the instruction's first word, as at every fault since 2026-12-29, so a handler finds the offending word at the saved PC; TRAP, which is not a fault, still saves the PC past itself.
 
 ## Control: opcodes 00–07
 
@@ -115,7 +117,7 @@ Settled 2026-10-26. POPJ is listed here beside PUSHJ as its mirror, though it is
 
 **Jump targets.** For JFCL, JSP, PUSHJ and JUMP the operand is an address: mode 1 `(R)` jumps to the address in R, modes 2–7 follow the usual rules, and `@(R)+` is the direct-threaded NEXT. Two modes have no meaning as a target and trap to 60: mode 0, since a register is not an address, and immediate, mode 2 with idx 7, since the target would be the extension word itself. This is the PDP-11's rule for JMP.
 
-**00 illegal.** Any word with opcode 00 traps to 60, the saved PC past the word. Exists so that zeroed memory stops.
+**00 illegal.** Any word with opcode 00 traps to 60, the saved PC that of the word. Exists so that zeroed memory stops.
 
 **01 HALT n.** 12-bit form; n is a halt code. Privileged: traps to 62 in user mode. In exec mode the processor stops fetching with PC at the next instruction and n displayed, on the panel or in the emulator's report, as the KA10 showed the address of a JRST 4. A halted processor still takes the level-7 console interrupt, which is how it resumes into the executive DDT; other levels stay pending. Under the emulator HALT sets a halted flag and the cycle loop returns to its caller with n, so the REPL can examine the machine and continue at PC. Flags: none.
 

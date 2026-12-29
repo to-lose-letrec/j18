@@ -1,6 +1,6 @@
 ;;;; emu/memory.lisp -- traps, address translation and the memory ports.
 ;;;; Source of truth: doc/design.md "Protection and privilege" (segments,
-;;;; page maps, what traps, faults not restartable) and "Interrupts and traps" (vectors).
+;;;; page maps, what traps, restarting a fault) and "Interrupts and traps" (vectors).
 
 (in-package #:j18/emu)
 
