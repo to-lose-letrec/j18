@@ -532,10 +532,10 @@ page 2 has no entry and page 3 is page 22. High page 400 is physical page
     (setf (pc cpu) #o1000 (st cpu) st (isp cpu) #o700 (pi-enable cpu) #xff)
     cpu))
 
-(test trap-entry-saves-the-pc-past-the-whole-instruction
+(test trap-entry-saves-the-start-of-the-instruction
   "A user-mode decode trap on a two-word instruction: ST then PC pushed,
-PC past both words though the extension was never fetched, U cleared,
-PRI 7 as on every entry, the slot fetched."
+the PC that of the instruction's first word, U cleared, PRI 7 as on every
+entry, the slot fetched."
   (let* ((old-st (dpb 1 +st-u+ (dpb 3 +st-pri+ 0)))
          (cpu (fresh-cpu :st old-st)))
     (setf (llim cpu) #o2000)
@@ -543,7 +543,7 @@ PRI 7 as on every entry, the slot fetched."
     (cycle cpu)
     (is (= #o60 (pc cpu)))
     (is (= #o676 (isp cpu)))
-    (is (= #o1002 (aref (memory cpu) #o676)))
+    (is (= #o1000 (aref (memory cpu) #o676)))
     (is (= old-st (aref (memory cpu) #o677)))
     (is (= (dpb 7 +st-pri+ 0) (st cpu)))))
 
@@ -616,13 +616,13 @@ PC-relative operand measures from its own next word."
     (is (= 0 (reg cpu 0)))
     (is (= #o555 (reg cpu 1)))))
 
-(test traps-under-xct-save-the-pc-after-the-xct
+(test traps-under-xct-save-the-pc-of-the-xct
   (let ((cpu (fresh-cpu)))
     (load-words cpu #o1000 (w #o70 0 3 7 0) #o2000)
     (load-words cpu #o2000 (w #o53))
     (cycle cpu)
     (is (= #o60 (pc cpu)))
-    (is (= #o1002 (aref (memory cpu) (isp cpu))))
+    (is (= #o1000 (aref (memory cpu) (isp cpu))))
     (is (= #o2000 (fault-addr cpu))))
   (let ((cpu (fresh-cpu)))                            ; XCT of itself: five deep traps
     (load-words cpu #o1000 (w #o70 0 3 7 0) #o1000)
@@ -801,7 +801,7 @@ MOVEA is as it was."
     (is (= #o1002 (aref (memory cpu) (isp cpu))))
     (is (= 0 (ldb +st-t+ (st cpu))))))
 
-(test decode-traps-have-no-side-effects-but-memory-faults-keep-theirs
+(test neither-a-decode-trap-nor-a-memory-fault-leaves-a-register-stepped
   (let ((cpu (fresh-cpu)))                            ; MOVE aux 6 is reserved
     (setf (reg cpu 2) #o2000)
     (load-words cpu #o1000 (w #o10 1 2 2 6))          ; MOVE R1, (R2)+ with aux 6
@@ -813,7 +813,7 @@ MOVEA is as it was."
     (load-words cpu #o1000 (w #o32 7 2 2 0))
     (cycle cpu)
     (is (= #o64 (pc cpu)))
-    (is (= #o3001 (reg cpu 2)))
+    (is (= #o3000 (reg cpu 2)))
     (is (= #o3000 (fault-addr cpu)))))
 
 (test calls-return-past-the-whole-instruction
@@ -1025,12 +1025,12 @@ MOVEA is as it was."
     (is (= #o123756 (reg cpu 2)))
     (is (= 7 (reg cpu 3))))
   (dolist (d (list #o10603 #o2403))                     ; bits 17-12 set; p + s = 23
-    (let ((cpu (fresh-cpu)))                            ; via (R2)+: the step survives the trap
+    (let ((cpu (fresh-cpu)))                            ; via (R2)+: the trap undoes the step
       (setf (reg cpu 2) #o2000 (aref (memory cpu) #o2000) d)
       (load-words cpu #o1000 (w #o14 0 2 2 0))          ; EXT R0, (R2)+
       (cycle cpu)
       (is (trapped-p cpu) "~O" d)
-      (is (= #o2001 (reg cpu 2)))))
+      (is (= #o2000 (reg cpu 2)))))
   (let ((cpu (fresh-cpu)))                              ; no R7 to pair R6 with
     (load-words cpu #o1000 (w #o14 6 2 7 0) #o603)
     (cycle cpu)

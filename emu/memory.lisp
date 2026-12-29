@@ -17,8 +17,8 @@ and enters the vector: 60 illegal, 62 privileged, 64 bounds, 66 trace, 70 stack.
 (defun trap (cpu kind &optional address fault-kind)
   "Abandon the current instruction with a KIND trap. A memory fault also
 records the virtual ADDRESS and the FAULT-KIND (:fetch, :read, :write,
-:protected, :nonexistent or :bad-map) in APR for the handler; the instruction is not
-restartable."
+:protected, :nonexistent or :bad-map) in APR for the handler. The cycle
+loop undoes the instruction, so the handler can run it again."
   (cond (fault-kind
          (setf (fault-addr cpu) address
                (fault-kind cpu) fault-kind))

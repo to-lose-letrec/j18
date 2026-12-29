@@ -29,8 +29,9 @@
 
 ;;; 42 BLT R, addr: words from the address in R to the address in R+1,
 ;;; ascending, while the destination is at or below addr. The pair is the
-;;; live state, written back after every word, so a bounds trap leaves it
-;;; at the faulting word and an interrupt can resume it. After each word,
+;;; live state, written back and held after every word, so a bounds trap
+;;; leaves it at the faulting word, where every other instruction's
+;;; registers go back to its start, and an interrupt can resume it. After each word,
 ;;; if a level is pending the executor returns :restart: the loop winds
 ;;; PC back to the BLT, the interrupt is taken with that PC saved, and
 ;;; RTI re-executes the BLT where the pair says. One word always moves
@@ -47,6 +48,7 @@
             (operand-value (memory-operand cpu (reg cpu n) width)))
       (setf (reg cpu n)      (word+ (reg cpu n) 1)
             (reg cpu (1+ n)) (word+ (reg cpu (1+ n)) 1))
+      (hold cpu)
       (when (pending-level cpu) (return :restart)))))
 
 ;;; 43 DADD, 44 DSUB: the pair +/- the two-word operand, C and V as ADD

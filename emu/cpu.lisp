@@ -20,6 +20,11 @@
         :documentation "Interrupt stack pointer, PI's data word. Resets to 0; the first push wraps to 777777.")
    (st  :accessor st  :initform 0 :type word
         :documentation "Status word: C V ND T in bits 0-3, U at 9, PRI at 10-12.")
+   (held :accessor held
+         :initform (make-array 7 :element-type 'word :initial-element 0)
+         :type (simple-array word (7))
+         :documentation "R0-R6 as they stood when the instruction began, which is what a fault
+puts back. BLT moves it up after each word, its pair being its progress.")
    ;; Execution state.
    (state :accessor state :initform :running :type cpu-state
           :documentation "Running takes any interrupt above PRI; waiting likewise and becomes running;
@@ -104,12 +109,13 @@ address reaches with no map: 777777 on a machine of 256K words or more."
      ,@body))
 
 ;;; Status word fields.
-(define-constant +st-c+   (byte 1 0))
-(define-constant +st-v+   (byte 1 1))
-(define-constant +st-nd+  (byte 1 2))
-(define-constant +st-t+   (byte 1 3))
-(define-constant +st-u+   (byte 1 9))
-(define-constant +st-pri+ (byte 3 10))
+(define-constant +st-c+    (byte 1 0))
+(define-constant +st-v+    (byte 1 1))
+(define-constant +st-nd+   (byte 1 2))
+(define-constant +st-t+    (byte 1 3))
+(define-constant +st-skip+ (byte 1 4))
+(define-constant +st-u+    (byte 1 9))
+(define-constant +st-pri+  (byte 3 10))
 
 ;;; Per-instruction context: live while one instruction runs, unwound by
 ;;; any trap, so these are specials bound around the instruction, not slots.
@@ -121,8 +127,8 @@ address reaches with no map: 777777 on a machine of 256K words or more."
   "PXCT bit 1: likewise its operand writes.")
 (defvar *executed-address* nil
   "Under XCT, the address of the instruction being executed. An illegal or
-privileged trap raised there records it in APR, since the saved PC is past
-the XCT; a memory fault records its own address as always.")
+privileged trap raised there records it in APR, since the saved PC is that
+of the XCT; a memory fault records its own address as always.")
 
 (defgeneric device-reset (device)
   (:documentation "Back to the power-on state: interrupt enable clear, READY as the device has it."))

@@ -2,8 +2,7 @@
 ;;;; entry path for traps and interrupts.
 ;;;; Source of truth: doc/design.md "Interrupts and traps" (entry, slots,
 ;;;; priority, taken between instructions), doc/instruction-set.md
-;;;; "Conventions" (saved PC past the whole instruction, side effects,
-;;;; illegal encodings) and "System" (XCT, WAIT, SPL, HALT).
+;;;; "Conventions" (what a trap saves, side effects, illegal encodings) and "System" (XCT, WAIT, SPL, HALT).
 
 (in-package #:j18/emu)
 
@@ -140,8 +139,9 @@ the stack trap at once, on top of the frame that crossed."
       (return-from enter nil))
     (when *trap-hook* (funcall *trap-hook* cpu slot))
     (let ((old-st st))
-      (setf (ldb +st-u+ st) 0
-            (ldb +st-t+ st) 0)
+      (setf (ldb +st-u+ st)    0
+            (ldb +st-t+ st)    0
+            (ldb +st-skip+ st) 0)
       (setf (ldb +st-pri+ st) 7)
       (push-isp cpu old-st)
       (push-isp cpu pc)
@@ -189,26 +189,46 @@ the level taken."
 
 ;;; The loop.
 
+(defun hold (cpu)
+  "Note R0-R6 as what a fault puts back. The cycle does it before every
+instruction; BLT does it after every word it moves."
+  (replace (held cpu) (regs cpu)))
+
 (defun cycle (cpu)
-  "One instruction: fetch, execute, apply the outcome; on a trap, save the
-PC past the whole instruction, start plus INSTRUCTION-LENGTH, wherever
-evaluation stopped, and enter its slot. Then the stack trap if a push
-through ISP crossed ISPLIM, the trace trap if T was set when the
-instruction began, and an interrupt if one is due."
+  "One instruction: fetch, execute, apply the outcome. On a trap the
+instruction is undone as far as the processor's own state goes, so that it
+can be run again: R0-R6, ISP and ST go back to what they were when it
+began, the PC saved is its start, and then the slot is entered. Words it
+stored stay stored. Then the stack trap if a push through ISP crossed
+ISPLIM, the trace trap if T was set when the instruction began, and an
+interrupt if one is due."
   (with-cpu (cpu)
     (let ((start pc)
-          (traced (= 1 (ldb +st-t+ st)))
-          (word nil))
+          (old-st st)
+          (old-isp isp)
+          (old-crossed stack-crossed)
+          (traced   (= 1 (ldb +st-t+ st)))
+          (skipping (= 1 (ldb +st-skip+ st))))
+      (hold cpu)
       (handler-case
           (progn
-            (setf word (fetch cpu))
-            (ecase (execute cpu word)
-              (:next)
-              (:skip    (setf pc (word+ pc (instruction-length (read-word cpu pc :fetch)))))
-              (:jump)
-              (:restart (setf pc start))))
+            (when skipping
+              (setf pc                 (word+ pc (instruction-length (read-word cpu pc :fetch)))
+                    (ldb +st-skip+ st) 0
+                    start              pc
+                    old-st             st))
+            (let ((word (fetch cpu)))
+              (ecase (execute cpu word)
+                (:next)
+                (:skip (setf (ldb +st-skip+ st) 1))
+                (:jump)
+                (:restart (setf pc start)))))
         (machine-trap (condition)
-          (setf pc (if word (word+ start (instruction-length word)) start))
+          (replace regs (held cpu))
+          (setf pc start
+                st old-st
+                isp old-isp
+                stack-crossed old-crossed)
           (enter cpu (trap-slot (trap-kind condition)))))
       (incf icount)
       (take-stack-trap cpu)                        ; a software push through ISP crossed

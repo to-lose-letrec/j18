@@ -85,6 +85,7 @@
                (:file "tests/asm-tests")
                (:file "tests/emu-tests")
                (:file "tests/handler-tests")
+               (:file "tests/restart-tests")
                (:file "tests/ddt-tests")
                (:file "tests/driver-tests"))
   :perform (asdf:test-op (o c)
