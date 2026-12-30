@@ -91,8 +91,14 @@
     (when device (device-write device (logand physical 15) value))
     value))
 
+;;; Called before every instruction, so the table is declared for what it
+;;; is: the walk is then 256 loads and tests, not 256 calls.
 (defun poll-devices (cpu)
-  (loop for device across (devices cpu) when device do (device-poll device)))
+  (let ((devices (devices cpu)))
+    (declare (type (simple-vector 256) devices))
+    (dotimes (i 256)
+      (let ((device (svref devices i)))
+        (when device (device-poll device))))))
 
 ;;; APR, the top block, 17760. Word 0: the fault kind in bits 0-2 (0 none,
 ;;; 1 fetch, 2 read, 3 write, 4 protected, 5 nonexistent, 6 bad map); bit 8 written 1
