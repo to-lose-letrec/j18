@@ -73,7 +73,7 @@ DDTENT:	MOVE R0,@#[PI+1]
 	PUSHJ P,DDTCRL
 
 	MOVE R0,@#STATM
-	TDZ R0,#10		; Clear the T bit
+	TDZ R0,#50		; Clear the T and TP bits
 	MOVEM R0,@#STATM
 
 	SKIPN BPINSF(RBP)	; If there are TRAPs, remove them

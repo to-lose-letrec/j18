@@ -533,3 +533,42 @@ untouched."
       (funcall type-in (string (code-char #o16)))
       (is (= #o525252 (aref (memory cpu) (+ bpins 7))))
       (is (= original (aref (memory cpu) cfa))))))
+
+;;; A step that enters DDT by another door. A traced TRAP carries TP in
+;;; the ST its entry saves, and so does a console key struck as a traced
+;;; instruction ends. DDT clears TP with T in the save area, or the
+;;; proceed that follows is answered at once by a trace trap for a step
+;;; nobody asked for.
+
+(defparameter +step-onto-trap-source+ "	.ORG 40000
+	MOVE R0,#1
+	TRAP 1
+SPIN:	JRST SPIN
+"
+  "An instruction of two words to stop on, a TRAP at 40002 to step, and
+a loop at 40003 to proceed into.")
+
+(test a-step-of-a-trap-leaves-no-trace-pending
+  "A hit at 40000, ^N to the TRAP at 40002, ^N again: the TRAP enters DDT
+at its prompt with the saved PC past it, and T and TP are both clear in
+the save area. $P then runs the loop and DDT is not entered again."
+  (multiple-value-bind (cpu type-in at) (ddt-session)
+    (let ((program (assemble-string +step-onto-trap-source+))
+          (step (string (code-char #o16)))
+          (pcm (+ (funcall at "DDTSAV") 7))
+          (statm (+ (funcall at "DDTSAV") #o10)))
+      (is (null (assembly-errors program)))
+      (replace (memory cpu) (assembly-words program) :start1 (assembly-origin program))
+      (funcall type-in (alt "40000$B40000$G"))
+      (is (= #o40000 (aref (memory cpu) pcm)) "the hit")
+      (funcall type-in step)
+      (is (= #o40002 (aref (memory cpu) pcm)) "stepped to the TRAP")
+      (let ((entry (funcall type-in step)))
+        (is (search "*" entry) "the prompt: ~S" entry))
+      (is (= #o40003 (aref (memory cpu) pcm)))
+      (is (= 0 (ldb +st-t+ (aref (memory cpu) statm))))
+      (is (= 0 (ldb +st-tp+ (aref (memory cpu) statm))))
+      (let ((after (funcall type-in (alt "$P"))))
+        (is (not (search "40003/" after)) "no step reported: ~S" after))
+      (is (= #o40003 (pc cpu)))
+      (is (eq :running (state cpu))))))
