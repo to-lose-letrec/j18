@@ -796,7 +796,9 @@ MOVEA is as it was."
     (load-words cpu #o1000 (maskw #o16 6 #o400) +nop+)   ; POP R6, {ST} sets T
     (cycle cpu)
     (is (= #o1001 (pc cpu)))
-    (cycle cpu)
+    (cycle cpu)                                       ; the NOP, traced: the trap is pending
+    (is (= #o1002 (pc cpu)))
+    (cycle cpu)                                       ; and is taken in place of the next fetch
     (is (= #o66 (pc cpu)))
     (is (= #o1002 (aref (memory cpu) (isp cpu))))
     (is (= 0 (ldb +st-t+ (st cpu))))))

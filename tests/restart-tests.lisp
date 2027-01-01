@@ -3,6 +3,8 @@
 ;;;; A fault can be restarted: the PC saved is the instruction's start, the
 ;;;; registers and the flags are as they stood when it began, and a skip
 ;;;; whose next instruction cannot be read is not lost and not taken twice.
+;;;; A trace owed is kept the same way, as TP in ST, so that the trace trap
+;;;; is never an entry made on top of another.
 ;;;; Source of truth: doc/design.md "Interrupts and traps".
 
 (def-suite restart-tests :in all-tests)
@@ -250,3 +252,121 @@ Returns the processor, or nil if either was not reached."
     (return-from-fault cpu #o4000)
     (cycle cpu)
     (is (equal '(#o1004 55 0) (list (pc cpu) (reg cpu 1) (reg cpu 4))))))
+
+;;; The trace pending. A traced instruction that completes leaves TP set,
+;;; and the next cycle takes the trace trap in place of fetching.
+
+(defun traced-cpu ()
+  "Exec mode at PRI 0 with T set, PC 1000."
+  (fresh-cpu :st (dpb 1 +st-t+ 0)))
+
+(defun flags-of (st) (list (ldb +st-t+ st) (ldb +st-tp+ st)))
+
+(test a-traced-instruction-leaves-the-trace-pending-and-the-next-cycle-takes-it
+  (let ((cpu (traced-cpu)))
+    (load-words cpu #o1000 +nop+ (halt 0))
+    (cycle cpu)
+    (is (= #o1001 (pc cpu)))
+    (is (equal '(1 1) (flags-of (st cpu))))
+    (is (= #o700 (isp cpu)) "no entry yet")
+    (cycle cpu)
+    (is (= #o66 (pc cpu)))
+    (is (= #o1001 (saved-pc cpu)))
+    (is (equal '(1 0) (flags-of (saved-st cpu))) "T as it stood, and the debt paid")
+    (is (equal '(0 0) (flags-of (st cpu))))
+    (is (eq :running (state cpu)) "the HALT was not run")))
+
+(test a-traced-trap-carries-the-trace-in-its-frame
+  (let ((cpu (traced-cpu)))
+    (load-words cpu #o1000 (imm12 #o02 5) (halt 0))            ; TRAP 5
+    (load-words cpu +trap-slot+ +rti+)
+    (cycle cpu)
+    (is (= +trap-slot+ (pc cpu)))
+    (is (= #o676 (isp cpu)) "one entry and not two")
+    (is (= #o1001 (saved-pc cpu)))
+    (is (equal '(1 1) (flags-of (saved-st cpu))) "the trace is owed by the caller")
+    (is (equal '(0 0) (flags-of (st cpu))) "and not by the handler")
+    (cycle cpu)                                                ; the handler's RTI
+    (is (= #o1001 (pc cpu)))
+    (is (equal '(1 1) (flags-of (st cpu))))
+    (cycle cpu)
+    (is (= #o66 (pc cpu)) "the trap comes before the caller's next instruction")
+    (is (= #o1001 (saved-pc cpu)))
+    (is (equal '(1 0) (flags-of (saved-st cpu))))
+    (is (eq :running (state cpu)))))
+
+(test a-traced-instruction-that-faults-owes-nothing
+  (let ((cpu (user-cpu #o2000)))
+    (setf (ldb +st-t+ (st cpu)) 1
+          (reg cpu 3) #o3000)
+    (load-words cpu #o3000 55)
+    (load-words cpu #o1000 (w #o10 1 1 3 0) (halt 0))          ; MOVE R1, (R3): faults
+    (cycle cpu)
+    (is (= #o64 (pc cpu)))
+    (is (= #o676 (isp cpu)) "one entry and not two")
+    (is (= #o1000 (saved-pc cpu)))
+    (is (equal '(1 0) (flags-of (saved-st cpu))))
+    (return-from-fault cpu #o4000)
+    (cycle cpu)                                                ; the MOVE again, traced as if for the first time
+    (is (equal '(#o1001 55) (list (pc cpu) (reg cpu 1))))
+    (is (equal '(1 1) (flags-of (st cpu))))
+    (cycle cpu)
+    (is (= #o66 (pc cpu)))
+    (is (= #o1001 (saved-pc cpu)))))
+
+(test an-interrupt-after-a-traced-instruction-carries-the-trace
+  (let ((cpu (traced-cpu)))
+    (load-words cpu #o1000 +nop+ (halt 0))
+    (load-words cpu (level-slot 3) +rti+)
+    (setf (irq cpu) (ash 1 3))
+    (cycle cpu)
+    (is (= (level-slot 3) (pc cpu)))
+    (is (= #o1001 (saved-pc cpu)))
+    (is (equal '(1 1) (flags-of (saved-st cpu))))
+    (is (equal '(0 0) (flags-of (st cpu))))
+    (setf (irq cpu) 0)
+    (cycle cpu)                                                ; the handler's RTI
+    (cycle cpu)
+    (is (= #o66 (pc cpu)))
+    (is (= #o1001 (saved-pc cpu)))
+    (is (equal '(1 0) (flags-of (saved-st cpu))))))
+
+(test a-traced-push-of-st-saves-the-trace-clear
+  (let ((cpu (traced-cpu)))
+    (setf (reg cpu 6) #o3000)
+    (load-words cpu #o1000 (maskw #o17 6 #o400))               ; PUSH R6, {ST}
+    (cycle cpu)
+    (is (equal '(1 0) (flags-of (aref (memory cpu) (reg cpu 6)))) "the instruction never sees its own debt")
+    (is (equal '(1 1) (flags-of (st cpu))))))
+
+(test the-trace-is-taken-before-a-skip-is-paid
+  (let ((cpu (traced-cpu)))
+    (setf (reg cpu 2) #o500)
+    (load-words cpu #o1000 (w #o34 7 1 2 4)                    ; AOSA R7, (R2)
+                           (w #o10 4 2 7 0) 1                  ; MOVE R4, #1, skipped
+                           (halt 0))
+    (load-words cpu #o66 +rti+)
+    (cycle cpu)
+    (cycle cpu)
+    (is (= #o66 (pc cpu)))
+    (is (= #o1001 (saved-pc cpu)) "the instruction to be passed over, not yet passed")
+    (is (= 1 (ldb +st-skip+ (saved-st cpu))))
+    (is (equal '(1 0) (flags-of (saved-st cpu))))
+    (is (eq :halted (run cpu :budget 10)))
+    (is (= 0 (reg cpu 4)) "the skip was paid after the return")))
+
+(test a-traced-return-to-an-untraced-context-still-traps
+  "A debugger stepping through an RTI keeps the machine: the instruction
+was traced, whatever ST it loaded."
+  (let ((cpu (traced-cpu)))
+    (setf (isp cpu) #o676)
+    (load-words cpu #o676 #o2000 0)                            ; a frame: PC 2000, ST 0
+    (load-words cpu #o1000 +rti+)
+    (load-words cpu #o2000 (halt 0))
+    (cycle cpu)
+    (is (= #o2000 (pc cpu)))
+    (is (equal '(0 1) (flags-of (st cpu))))
+    (cycle cpu)
+    (is (= #o66 (pc cpu)))
+    (is (= #o2000 (saved-pc cpu)))
+    (is (equal '(0 0) (flags-of (saved-st cpu))))))

@@ -6,7 +6,7 @@
            #:lbase #:llim #:hbase #:hlim #:hprot #:apr-mode #:fault-addr #:fault-kind
            #:icount #:memtop #:npages
            #:*xct-depth* #:*pxct-reads* #:*pxct-writes* #:*executed-address*
-           #:+st-c+ #:+st-v+ #:+st-nd+ #:+st-t+ #:+st-skip+ #:+st-u+ #:+st-pri+
+           #:+st-c+ #:+st-v+ #:+st-nd+ #:+st-t+ #:+st-skip+ #:+st-tp+ #:+st-u+ #:+st-pri+
            ;; memory
            #:machine-trap #:trap-kind #:trap-address #:trap
            #:reg #:translate #:read-word #:write-word #:fetch #:fetch-extension #:load-image

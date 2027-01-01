@@ -22,9 +22,15 @@
 ;;; not a condition: it enters directly, pushing the PC after its own word,
 ;;; so the handler's "saved PC minus one" always finds the TRAP word, under
 ;;; XCT included.
+;;;
+;;; If T is set at this time, there is a trace pending, and it should be
+;;; marked as such. A trap does not write it into ST itself - T is set
+;;; ahead of this.
 (define-executor #o02 (cpu word entry)
+  (when (= 1 (ldb +st-t+ (st cpu)))
+    (setf (ldb +st-tp+ (st cpu)) 1))
   (enter cpu +trap-slot+)
-  :jump)
+  :entered)
 
 ;;; 03 JRST disp: PC <- next + disp, signed 12 bits.
 (define-executor #o03 (cpu word entry)

@@ -114,6 +114,7 @@ address reaches with no map: 777777 on a machine of 256K words or more."
 (define-constant +st-nd+   (byte 1 2))
 (define-constant +st-t+    (byte 1 3))
 (define-constant +st-skip+ (byte 1 4))
+(define-constant +st-tp+   (byte 1 5)) ; "Trace pending"
 (define-constant +st-u+    (byte 1 9))
 (define-constant +st-pri+  (byte 3 10))
 

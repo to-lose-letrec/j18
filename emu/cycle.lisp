@@ -141,7 +141,8 @@ the stack trap at once, on top of the frame that crossed."
     (let ((old-st st))
       (setf (ldb +st-u+ st)    0
             (ldb +st-t+ st)    0
-            (ldb +st-skip+ st) 0)
+            (ldb +st-skip+ st) 0
+            (ldb +st-tp+ st)   0)
       (setf (ldb +st-pri+ st) 7)
       (push-isp cpu old-st)
       (push-isp cpu pc)
@@ -200,18 +201,25 @@ instruction is undone as far as the processor's own state goes, so that it
 can be run again: R0-R6, ISP and ST go back to what they were when it
 began, the PC saved is its start, and then the slot is entered. Words it
 stored stay stored. Then the stack trap if a push through ISP crossed
-ISPLIM, the trace trap if T was set when the instruction began, and an
-interrupt if one is due."
+ISPLIM, and an interrupt if one is due. An instruction that began with T
+set and made no entry leaves TP set as it ends. A cycle that finds TP set
+runs nothing: it clears TP and takes the trace trap in the instruction's
+place."
   (with-cpu (cpu)
     (let ((start pc)
           (old-st st)
           (old-isp isp)
           (old-crossed stack-crossed)
           (traced   (= 1 (ldb +st-t+ st)))
-          (skipping (= 1 (ldb +st-skip+ st))))
+          (skipping (= 1 (ldb +st-skip+ st)))
+          (trace-pending (= 1 (ldb +st-tp+ st))))
       (hold cpu)
       (handler-case
           (progn
+            (when trace-pending
+              (setf (ldb +st-tp+ st) 0)
+              (enter cpu (trap-slot :trace))
+              (return-from cycle cpu))
             (when skipping
               (setf pc                 (word+ pc (instruction-length (read-word cpu pc :fetch)))
                     (ldb +st-skip+ st) 0
@@ -220,19 +228,21 @@ interrupt if one is due."
             (let ((word (fetch cpu)))
               (ecase (execute cpu word)
                 (:next)
-                (:skip (setf (ldb +st-skip+ st) 1))
                 (:jump)
+                (:skip    (setf (ldb +st-skip+ st) 1))
+                (:entered (setf traced nil))
                 (:restart (setf pc start)))))
         (machine-trap (condition)
           (replace regs (held cpu))
           (setf pc start
                 st old-st
                 isp old-isp
-                stack-crossed old-crossed)
+                stack-crossed old-crossed
+                traced nil)
           (enter cpu (trap-slot (trap-kind condition)))))
       (incf icount)
-      (take-stack-trap cpu)                        ; a software push through ISP crossed
-      (when traced (enter cpu (trap-slot :trace)))
+      (take-stack-trap cpu)                   ; A software push through ISP crossed
+      (when traced (setf (ldb +st-tp+ st) 1)) ; Trace pending!
       (take-interrupt cpu)
       cpu)))
 
